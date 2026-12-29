@@ -23,7 +23,7 @@ for log in ["simulator.log", "device-build.log"]:
 (dest / "xcode.log").write_text("\n".join(report) + "\n", encoding="utf8", newline="\n")
 print("\n".join(report))
 index = json.loads((folder / "screenshots/manifest.json").read_text(encoding="utf-8"))
-scenes = {"home", "history", "settings", "wide", "portrait", "native-controls", "native-landscape",
+scenes = {"reference", "playback-menu", "fill", "home", "history", "settings", "wide", "portrait", "native-controls", "native-landscape",
           "native-fullscreen", "native-full-controls", "compat-revealed",
           "caption-menu", "caption-settings", "adjustments", "compat-controls", "compat-fullscreen", "compat-clean"}
 for group in index:

@@ -1,5 +1,8 @@
 import SwiftUI
 import AVFoundation
+#if DEBUG && targetEnvironment(simulator)
+import OSLog
+#endif
 
 /// Attach recognizers to our own decoder host, never to an AVKit view or a
 /// transparent hit target. Transport buttons and the slider are siblings.
@@ -17,18 +20,21 @@ struct CompatibleSurface: UIViewRepresentable {
         let captions = CaptionOverlay(frame: .zero)
         var owner: CompatibleSurface
         private var start: Double?
-        private lazy var tap = UITapGestureRecognizer(target: self, action: #selector(singleTap))
         private lazy var pair = UITapGestureRecognizer(target: self, action: #selector(doubleTap(_:)))
         private lazy var pan = UIPanGestureRecognizer(target: self, action: #selector(drag(_:)))
 
         init(_ owner: CompatibleSurface) { self.owner = owner }
 
-        func install(on host: UIView) {
+        func install(on host: UIControl) {
+            host.addTarget(self, action: #selector(singleTap), for: .touchUpInside)
+            #if DEBUG && targetEnvironment(simulator)
+            host.addTarget(self, action: #selector(touchBegan), for: .touchDown)
+            #endif
             pair.numberOfTapsRequired = 2
-            tap.require(toFail: pair)
+            // A recognized double tap cancels the control's pending touch-up.
+            pair.delaysTouchesEnded = true
             pan.maximumNumberOfTouches = 1
             pan.delegate = self
-            host.addGestureRecognizer(tap)
             host.addGestureRecognizer(pair)
             host.addGestureRecognizer(pan)
             updateGestures()
@@ -40,10 +46,23 @@ struct CompatibleSurface: UIViewRepresentable {
             pan.isEnabled = enhanced || owner.expanded
         }
 
-        @objc private func singleTap() { owner.tapped() }
+        #if DEBUG && targetEnvironment(simulator)
+        private let logger = Logger(subsystem: "local.simpleplayer.ui-tests", category: "transport")
+        @objc private func touchBegan() { logger.notice("Video touch began") }
+        #endif
+
+        @objc private func singleTap() {
+            #if DEBUG && targetEnvironment(simulator)
+            logger.notice("Video single tap")
+            #endif
+            owner.tapped()
+        }
 
         @objc private func doubleTap(_ gesture: UITapGestureRecognizer) {
             guard let host = gesture.view else { return }
+            #if DEBUG && targetEnvironment(simulator)
+            logger.notice("Video double tap")
+            #endif
             let delta = gesture.location(in: host).x < host.bounds.midX ? -10000 : 10000
             owner.session.seek(owner.session.position + delta)
             owner.activity()
@@ -84,7 +103,10 @@ struct CompatibleSurface: UIViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     func makeUIView(context: Context) -> UIView {
-        let host = UIView()
+        let host = UIControl()
+        host.isAccessibilityElement = false
+        host.accessibilityIdentifier = "compatVideo"
+        host.isUserInteractionEnabled = true
         host.clipsToBounds = true
         host.backgroundColor = .black
         let captions = context.coordinator.captions

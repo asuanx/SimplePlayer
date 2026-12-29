@@ -30,7 +30,7 @@ final class CaptionOverlay: UIView {
     static let fallback = "NotoSansCJKsc-Regular"
     var preview = false
     var picture: ((CaptionOverlay) -> CGRect)?
-    var controls: CGFloat = 54 {
+    var controls: CGFloat = 66 {
         didSet { if oldValue != controls { setNeedsLayout() } }
     }
 
@@ -57,6 +57,7 @@ final class CaptionOverlay: UIView {
         label.accessibilityIdentifier = "caption"
         label.isAccessibilityElement = true
         border.isAccessibilityElement = false
+        border.accessibilityElementsHidden = true
         border.layer.shadowOffset = CGSize(width: 0, height: 1)
         border.layer.shadowRadius = 1.6
         border.layer.shadowOpacity = 0.6
@@ -143,6 +144,12 @@ final class CaptionOverlay: UIView {
         setNeedsLayout()
     }
 
+    func previewHeight(for width: CGFloat) -> CGFloat {
+        let textWidth = max(1, width - 44)
+        let needed = label.sizeThatFits(CGSize(width: textWidth, height: .greatestFiniteMagnitude))
+        return ceil(needed.height) + 28
+    }
+
     override func safeAreaInsetsDidChange() {
         super.safeAreaInsetsDidChange()
         setNeedsLayout()
@@ -175,23 +182,46 @@ struct CaptionPreview: UIViewRepresentable {
         return view
     }
     func updateUIView(_ view: CaptionOverlay, context: Context) { view.update(cues, style, order) }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: CaptionOverlay, context: Context) -> CGSize? {
+        guard let width = proposal.width, width.isFinite else { return nil }
+        return CGSize(width: width, height: uiView.previewHeight(for: width))
+    }
 }
 
 struct NativeSurface: UIViewControllerRepresentable {
     let engine: NativeEngine
     let session: Session
 
-    @MainActor final class Coordinator {
+    @MainActor final class Coordinator: NSObject, AVPlayerViewControllerDelegate {
         let overlay = CaptionOverlay(frame: .zero)
         var boundsObservation: NSKeyValueObservation?
+        var appliedFill: Bool?
+
+        func playerViewController(_ playerViewController: AVPlayerViewController,
+                                  willBeginFullScreenPresentationWithAnimationCoordinator coordinator: UIViewControllerTransitionCoordinator) {
+            overlay.controls = 84
+            coordinator.animate(alongsideTransition: nil) { [weak self] context in
+                if context.isCancelled { self?.overlay.controls = 66 }
+            }
+        }
+
+        func playerViewController(_ playerViewController: AVPlayerViewController,
+                                  willEndFullScreenPresentationWithAnimationCoordinator coordinator: UIViewControllerTransitionCoordinator) {
+            coordinator.animate(alongsideTransition: nil) { [weak self] context in
+                if !context.isCancelled { self?.overlay.controls = 66 }
+            }
+        }
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeUIViewController(context: Context) -> AVPlayerViewController {
         let controller = AVPlayerViewController()
+        controller.delegate = context.coordinator
         controller.player = engine.player
         controller.showsPlaybackControls = true
+        controller.speeds = speeds.map { AVPlaybackSpeed(rate: Float($0), localizedName: speedLabel($0)) }
         controller.allowsPictureInPicturePlayback = false
         controller.loadViewIfNeeded()
         if let container = controller.contentOverlayView {
@@ -203,22 +233,38 @@ struct NativeSurface: UIViewControllerRepresentable {
                 return view.convert(controller.videoBounds, from: controller.view)
             }
             container.addSubview(overlay)
-            context.coordinator.boundsObservation = controller.observe(\.videoBounds, options: [.new]) { [weak overlay] _, _ in
-                DispatchQueue.main.async { overlay?.setNeedsLayout() }
+            let coordinator = context.coordinator
+            coordinator.boundsObservation = controller.observe(\.videoBounds, options: [.new]) {
+                [weak coordinator, weak controller, weak session, weak engine] _, _ in
+                DispatchQueue.main.async {
+                    guard let coordinator, let controller, let session, let engine,
+                          session.engine === engine else { return }
+                    coordinator.overlay.setNeedsLayout()
+                    // Mirror a system pinch/zoom only when no newer menu
+                    // request is waiting to be applied by SwiftUI.
+                    let actual = controller.videoGravity == .resizeAspectFill
+                    if coordinator.appliedFill == session.fill && actual != session.fill {
+                        coordinator.appliedFill = actual
+                        session.fill = actual
+                    }
+                }
             }
         }
         return controller
     }
 
     func updateUIViewController(_ controller: AVPlayerViewController, context: Context) {
-        let gravity: AVLayerVideoGravity = session.fill ? .resizeAspectFill : .resizeAspect
-        if controller.videoGravity != gravity { controller.videoGravity = gravity }
+        if context.coordinator.appliedFill != session.fill {
+            context.coordinator.appliedFill = session.fill
+            controller.videoGravity = session.fill ? .resizeAspectFill : .resizeAspect
+        }
         context.coordinator.overlay.update(session.active, session.prefs.style, session.entry?.order ?? .automatic)
     }
 
     static func dismantleUIViewController(_ controller: AVPlayerViewController, coordinator: Coordinator) {
         coordinator.boundsObservation?.invalidate()
         coordinator.overlay.removeFromSuperview()
+        controller.delegate = nil
         controller.player = nil
     }
 }

@@ -15,6 +15,10 @@ boot_pid=$!
 report="out/Tests-$(date +%s).xcresult"
 export_screens() {
     wait "$boot_pid" || true
+    if [[ -n "${GITHUB_ACTIONS:-}" ]]; then
+        xcrun simctl spawn "$device" log show --last 15m --style compact \
+            --predicate 'subsystem == "local.simpleplayer.ui-tests"' > out/transport.log || true
+    fi
     if [[ -d "$report" ]]; then
         xcrun xcresulttool export attachments --path "$report" --output-path out/screenshots || echo "Attachments remain in xcresult"
     fi

@@ -154,13 +154,14 @@ struct CaptionSettings: View {
     @Environment(\.dismiss) private var dismiss
     @State private var input = ""
     @State private var invalid = false
+    @ScaledMetric(relativeTo: .body) private var previewHeight: CGFloat = 112
     var body: some View {
         NavigationStack {
             Form {
                 if let cue = session.timeline?.cues.first {
                     Section("首条预览") {
                         CaptionPreview(cues: [cue], style: session.prefs.style, order: session.entry?.order ?? .automatic)
-                            .frame(height: 170).listRowInsets(EdgeInsets())
+                            .frame(minHeight: min(previewHeight, 320)).listRowInsets(EdgeInsets())
                         CaptionInfo(session: session)
                         if let encoding = session.entry?.charset { LabeledContent("编码", value: encoding.rawValue) }
                     }
@@ -168,14 +169,20 @@ struct CaptionSettings: View {
                 Section {
                     Stepper("偏移 \(session.offset) 毫秒", value: Binding(get: { session.offset }, set: session.setOffset),
                             in: -86400000...86400000, step: 100)
-                    TextField("输入偏移毫秒，可带正负号", text: $input).keyboardType(.numbersAndPunctuation)
-                        .onSubmit { apply() }
+                    LabeledContent("手动输入") {
+                        TextField("毫秒", text: $input)
+                            .keyboardType(.numbersAndPunctuation)
+                            .multilineTextAlignment(.trailing)
+                            .monospacedDigit()
+                            .accessibilityLabel("输入偏移毫秒，可带正负号")
+                            .onSubmit { apply() }
+                    }
                     HStack {
                         Button("应用偏移") { apply() }.frame(minHeight: 44)
                         Spacer()
                         Button("归零") { session.setOffset(0); input = "0" }.frame(minHeight: 44)
                     }.buttonStyle(.borderless)
-                } header: { Text("同步") } footer: { Text("正数让字幕延后。输入 +1000，29 秒的对白在 30 秒显示。") }
+                } header: { Text("同步") } footer: { Text("正数延后，负数提前。每次微调 100 毫秒。") }
                 Section {
                     Picker("双语行序", selection: Binding(get: { session.entry?.order ?? .automatic }, set: session.setOrder)) {
                         ForEach(LineOrder.allCases, id: \.self) { Text(LocalizedStringKey($0.rawValue)).tag($0) }

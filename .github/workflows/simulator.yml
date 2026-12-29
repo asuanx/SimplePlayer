@@ -26,7 +26,7 @@ jobs:
         with:
           persist-credentials: false
       - run: bash Scripts/test.sh
-      - if: inputs.display_checks
+      - if: ${{ !cancelled() && inputs.display_checks }}
         run: bash Scripts/display-check.sh
       - if: always()
         run: bash Scripts/device-build.sh

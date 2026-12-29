@@ -104,7 +104,9 @@ struct Player: View {
         }
         #if DEBUG && targetEnvironment(simulator)
         .onChange(of: session.entry?.id, initial: true) { _, id in
-            guard id != nil, let name = ProcessInfo.processInfo.environment["SYNTHETIC_VIDEO"] else { return }
+            guard id != nil, let name = ProcessInfo.processInfo.environment["SYNTHETIC_VIDEO"],
+                  session.entry?.video.name == name, session.entry?.subtitle == nil,
+                  session.entry?.disabled == false else { return }
             let scenic = ["First Light.mp4", "First Light.mkv", "Daybreak.mp4"].contains(name)
             let file = scenic ? "Lake.srt" : "captions.srt"
             session.loadText(url: Bundle.main.bundleURL.appendingPathComponent("Generated/\(file)"))

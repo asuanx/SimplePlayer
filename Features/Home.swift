@@ -87,9 +87,15 @@ struct Home: View {
             Group {
                 if entries.isEmpty {
                     ContentUnavailableView {
-                        Label("打开本地视频", systemImage: "play.rectangle.on.rectangle.fill")
+                        Label {
+                            Text("本地视频")
+                        } icon: {
+                            Image(systemName: "play.rectangle.on.rectangle.fill")
+                                .symbolRenderingMode(.hierarchical)
+                                .foregroundStyle(.tint)
+                        }
                     } description: {
-                        Text("从「文件」选择视频，播放时可添加字幕。")
+                        Text("从「文件」打开，随时添加字幕。")
                     } actions: {
                         Button("选择视频") { picker = .video }
                             .buttonStyle(.borderedProminent).controlSize(.large)

@@ -13,11 +13,12 @@ final class PlayerFlow: XCTestCase {
         return app
     }
 
-    @MainActor func testSettings() {
+    @MainActor func testSettings() throws {
         let app = launch()
         XCTAssertTrue(app.buttons["settings"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.buttons["chooseVideo"].exists)
         capture("ui.home")
+        try app.performAccessibilityAudit(for: [.hitRegion, .sufficientElementDescription, .textClipped])
         app.buttons["settings"].tap()
         XCTAssertTrue(app.navigationBars["设置"].waitForExistence(timeout: 5))
         capture("ui.settings")
@@ -36,13 +37,13 @@ final class PlayerFlow: XCTestCase {
         XCTAssertTrue(first.waitForExistence(timeout: 20))
         XCTAssertTrue(first.label.contains("TEST 123"))
         capture(name + "-intro")
-        let usePanel = !app.buttons["forward10"].exists
-        if usePanel { openAdjustments(app) }
-        let forward = app.buttons["forward10"].firstMatch
+        // Use the stable adjustment sheet. A single 10 s jump leaves enough
+        // room for slower CI animations before the short 29.000–31.180 cue.
+        openAdjustments(app)
+        let forward = app.buttons["adjustForward10"]
         XCTAssertTrue(forward.waitForExistence(timeout: 5))
         forward.tap()
-        forward.tap()
-        if usePanel { app.buttons["完成"].tap() }
+        app.buttons["完成"].tap()
         let later = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "你忘了今天是什么日子吗？")).firstMatch
         XCTAssertTrue(later.waitForExistence(timeout: 33))
         capture(name + "-29")
@@ -69,6 +70,32 @@ final class PlayerFlow: XCTestCase {
 
     @MainActor private func tapPicture(_ app: XCUIApplication) {
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.27, dy: 0.44)).tap()
+    }
+
+    @MainActor func testReference() async throws {
+        let app = launch("av.mp4")
+        XCTAssertTrue(app.staticTexts["caption"].waitForExistence(timeout: 15))
+        try await Task.sleep(for: .seconds(4))
+        XCTAssertTrue(app.staticTexts["caption"].label.contains("TEST 123"))
+        capture("ui.reference")
+    }
+
+    @MainActor func testPictureFill() async throws {
+        let app = scene("First Light.mp4")
+        try await Task.sleep(for: .seconds(4))
+        app.buttons["playbackMenu"].tap()
+        let fill = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "填充画面")).firstMatch
+        XCTAssertTrue(fill.waitForExistence(timeout: 4))
+        capture("ui.playback-menu")
+        fill.tap()
+        try await Task.sleep(for: .milliseconds(600))
+        capture("ui.fill")
+        XCTAssertTrue(app.buttons["captionsMenu"].exists)
+        XCTAssertTrue(app.staticTexts["caption"].exists)
+        app.buttons["playbackMenu"].tap()
+        XCTAssertTrue(fill.waitForExistence(timeout: 4))
+        fill.tap()
+        XCTAssertTrue(app.buttons["captionsMenu"].waitForExistence(timeout: 5))
     }
 
     @MainActor func testReturnToLibrary() {
@@ -174,6 +201,38 @@ final class PlayerFlow: XCTestCase {
         XCTAssertTrue(app.buttons["compatFullscreen"].waitForExistence(timeout: 3))
         app.buttons["compatFullscreen"].tap()
         XCTAssertTrue(app.buttons["captionsMenu"].waitForExistence(timeout: 4))
+    }
+
+    @MainActor func testCompatibleScrubAndGesture() {
+        let app = scene("First Light.mkv", force: true)
+        let toggle = app.buttons["compatPlay"]
+        if !toggle.exists { tapPicture(app) }
+        XCTAssertTrue(toggle.waitForExistence(timeout: 3))
+        toggle.tap()
+        let timeline = app.sliders["compatTimeline"]
+        XCTAssertTrue(timeline.waitForExistence(timeout: 4))
+        timeline.adjust(toNormalizedSliderPosition: 0.75)
+        let later = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "第一缕阳光")).firstMatch
+        XCTAssertTrue(later.waitForExistence(timeout: 6))
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.18, dy: 0.48)).doubleTap()
+        let earlier = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "天亮时")).firstMatch
+        XCTAssertTrue(earlier.waitForExistence(timeout: 6))
+        XCTAssertFalse(later.exists)
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.82, dy: 0.48)).doubleTap()
+        XCTAssertTrue(later.waitForExistence(timeout: 6))
+    }
+
+    @MainActor func testCaptionToggleAndRestore() {
+        let app = scene("Daybreak.mp4")
+        let menu = app.buttons["captionsMenu"]
+        let text = app.staticTexts["caption"]
+        menu.tap()
+        app.buttons["关闭字幕"].tap()
+        XCTAssertTrue(text.waitForNonExistence(timeout: 4))
+        menu.tap()
+        XCTAssertTrue(app.buttons["启用字幕"].waitForExistence(timeout: 3))
+        app.buttons["启用字幕"].tap()
+        XCTAssertTrue(text.waitForExistence(timeout: 4))
     }
 
     @MainActor func testDamaged() {

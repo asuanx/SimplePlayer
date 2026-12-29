@@ -9,13 +9,12 @@ struct CompatiblePlayer: View {
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @Environment(\.accessibilitySwitchControlEnabled) private var switchControl
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var visible = true
+    @State private var transportState = TransportVisibility()
     @State private var dragging = false
-    @State private var activity = 0
     @State private var adjusting = false
 
     private var keepsControls: Bool { voiceOver || switchControl || dragging || !session.playing }
-    private var showsControls: Bool { visible || keepsControls }
+    private var showsControls: Bool { transportState.visible || keepsControls }
     private var motion: Animation? { reduceMotion ? nil : .easeOut(duration: 0.18) }
 
     var body: some View {
@@ -23,7 +22,7 @@ struct CompatiblePlayer: View {
             let compact = geometry.size.width > geometry.size.height
             ZStack {
                 CompatibleSurface(engine: engine, session: session, controls: showsControls ? 66 : 14,
-                                  tapped: toggleControls, activity: touch, adjusting: { adjusting = $0 },
+                                  tapped: { transportState.toggle() }, activity: touch, adjusting: { adjusting = $0 },
                                   leaveFullscreen: { expanded = false; touch() }, expanded: expanded)
                     .ignoresSafeArea(.container, edges: expanded ? .all : [])
                 if showsControls && session.phase != .loading {
@@ -49,10 +48,10 @@ struct CompatiblePlayer: View {
             .animation(motion, value: showsControls)
         }
         .onChange(of: keepsControls) { _, _ in touch() }
-        .task(id: activity) {
-            guard !keepsControls, visible else { return }
+        .task(id: transportState.activity) {
+            guard !keepsControls, transportState.visible else { return }
             do { try await Task.sleep(for: .seconds(4)) } catch { return }
-            if !keepsControls { visible = false }
+            if !keepsControls { transportState.visible = false }
         }
         .accessibilityAction(.escape) {
             if expanded { expanded = false }
@@ -89,14 +88,21 @@ struct CompatiblePlayer: View {
         }
     }
 
-    private func touch() {
+    private func touch() { transportState.reveal() }
+}
+
+@Observable @MainActor private final class TransportVisibility {
+    var visible = true
+    private(set) var activity = 0
+
+    func reveal() {
         visible = true
         activity += 1
     }
 
-    private func toggleControls() {
-        if showsControls && !keepsControls { visible = false }
-        else { touch() }
+    func toggle() {
+        if visible { visible = false }
+        else { reveal() }
     }
 }
 

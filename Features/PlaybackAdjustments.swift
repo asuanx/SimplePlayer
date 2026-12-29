@@ -16,6 +16,7 @@ private struct Volume: UIViewRepresentable {
 struct TenSecondJump: View {
     let session: Session
     let forward: Bool
+    var inSheet = false
     var onSeek: () -> Void = {}
 
     var body: some View {
@@ -28,7 +29,7 @@ struct TenSecondJump: View {
                 .frame(minWidth: 48, minHeight: 48)
                 .contentShape(Rectangle())
         }
-        .accessibilityIdentifier(forward ? "forward10" : "back10")
+        .accessibilityIdentifier(inSheet ? (forward ? "adjustForward10" : "adjustBack10") : (forward ? "forward10" : "back10"))
     }
 }
 
@@ -43,11 +44,11 @@ struct PlaybackAdjustments: View {
             ScrollView {
                 VStack(spacing: 16) {
                     HStack(spacing: 0) {
-                        TenSecondJump(session: session, forward: false)
+                        TenSecondJump(session: session, forward: false, inSheet: true)
                         time(session.position, forward: false)
                         Text("/").foregroundStyle(.secondary).accessibilityHidden(true)
                         time(session.duration, forward: true)
-                        TenSecondJump(session: session, forward: true)
+                        TenSecondJump(session: session, forward: true, inSheet: true)
                     }
                     .buttonStyle(.plain)
                     .font(.body.monospacedDigit())
