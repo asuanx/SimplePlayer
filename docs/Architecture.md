@@ -6,3 +6,11 @@
 - 本地 URL 用安全作用域和最小书签，权限随访问释放。协调读取仅取视频头或分块复制；本地副本保存相对路径并排除备份。文件标识区分目录，重选沿用失效记录。SwiftData 本地保存视频引用、时长、进度、日期、完播、字幕关联、手动关闭、偏移和编码；UserDefaults 保存偏好和显式授权文件夹。无 CloudKit、业务联网及分析。
 - 依赖来源、版本和 SHA-256 见 Dependencies.lock.json。优先系统框架。VideoLAN 3.7.5 官方发布为 tar.xz 内的动态 XCFramework，SPM 远程 binaryTarget 要求 zip，直接校验解包，避免引入第三方重打包。已查真机 arm64、模拟器 arm64/x86_64，最低 iOS 9。Noto CJK Sans2.004 的 SC OTF 随包带 OFL 与版权。XcodeGen 仅构建使用。
 - MobileVLCKit 随包保留 COPYING 和版权。分发前对照 LGPL 2.1、所含编解码器及各组件许可，向接收者一并提供准确对应的库源码、补丁、构建脚本和必要的可重链接对象或本应用完整源码、工程、替换动态库及自行签名说明，允许为调试修改库而逆向工程。仅指向上游首页不足以履约。保留用户替换库的权利，检查签名、平台条款和专利适用性，未核清前不分发。字体原样附许可，不单卖，修改遵守保留名称条款。
+
+## 依赖维护与替换
+
+本次 GitHub 托管镜像记录为 xcode-27-arm64 20261216.0451.1，Xcode 27.2 构建 27B52。GitHub 托管标签会更新，不能指定某次镜像快照。CI 显式选择 Xcode 路径并输出版本。若被下架，先在私有分支验证后再改工作流。SwiftData 以 Watch 的唯一 UUID 保存 Codable 记录，EncodingChoice 另按字幕文件键保存手选字符集。原地文件以标准化完整路径匹配，移动后从旧记录重选可沿用 UUID 和进度；跨提供方移动后单独打开可能成为新记录。已复制媒体在 Application Support/Media，排除备份。用户清空记录后可从本机副本列表重开。
+
+- [VideoLAN 发布目录](https://download.videolan.org/pub/cocoapods/prod/) 中的 3.7.5 文件名含 a213fd11 与 6de05adc。核对 [VLCKit 仓库](https://code.videolan.org/videolan/VLCKit) 和其实际 libvlc 子模块、补丁、contrib、构建配置及各组件证书，不能只靠短提交号猜测完整源码。私测分发前准备准确对应的源码包和构建记录。本项目未对库做源代码修改。
+- 替换时先运行 bash Scripts/generate.sh，再用兼容的自建动态 XCFramework 替换 Vendor/MobileVLCKit-binary/MobileVLCKit.xcframework，保持模块名、切片和接口一致。直接在生成的工程里重新链接、用接收者自己的证书与描述文件签名。重复生成会重新解压锁定的上游版本，长期替换需改依赖锁及来源。请同时保留各自版权和许可。
+- [Noto SC](https://github.com/notofonts/noto-cjk/tree/Sans2.004) 未改名或子集化。随包附 Notices、OFL、LGPL。[XcodeGen](https://github.com/yonaskolb/XcodeGen/releases/tag/2.49.1) 仅用于工程生成，MIT 文本在 docs/XcodeGen-LICENSE.txt。GitHub Actions 以完整提交号固定 checkout 和 upload-artifact。无 CocoaPods 安装或额外 SPM 解析。

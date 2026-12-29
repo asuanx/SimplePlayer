@@ -69,6 +69,31 @@ struct Regression {
         let files = ["clip.zh-Hans.ASS","clip.SRT","clip.document.srt"].map { URL(fileURLWithPath: "/a/" + $0) }
         try check(PlaybackRules.match(files, video: video) == files[1])
         try check(PlaybackRules.match([files[0], files[2]], video: video) == files[0])
+        let ssa = try CaptionParser.parse("""
+        [V4 Styles]
+        Format: Name,Fontname,Fontsize,Bold,Italic,Underline
+        Style: Sub,Unknown,20,-1,-1,-1
+        [Events]
+        Format: Marked, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+        Dialogue: Marked=0,0:00:29.00,0:00:31.18,Sub,,0,0,0,,{\\k30}可读\\n文字, 和逗号
+        """)
+        try check(ssa.cues.first?.text == "可读\n文字, 和逗号")
+        try check(ssa.cues[0].italic && ssa.cues[0].bold && ssa.cues[0].underline && ssa.limitedEffects)
+        try check(ssa.active(at: 31179, offset: 0).count == 1 && ssa.active(at: 31180, offset: 0).isEmpty)
+        let unordered = Timeline([Cue(start: 40, end: 200, text: "C"), Cue(start: 10, end: 10000, text: "A"),
+                                  Cue(start: 30, end: 31, text: "B"), Cue(start: 40, end: 41, text: "D")])
+        try check(unordered.active(at: 40, offset: 0).map(\.text) == ["A","C","D"])
+        try check(unordered.active(at: 9999, offset: 0).map(\.text) == ["A"])
+        try check(unordered.active(at: 10, offset: 1).isEmpty)
+        try check(unordered.boundaries == [10,30,31,40,41,200,10000])
+        try check(try DecodedSubtitle.read(big).contains(where: { $0.charset == .big5 }))
+        let nonLanguage = Cue(start: 0, end: 40, text: "Hola\nBonjour")
+        try check(nonLanguage.displayed(.chinese, order: .automatic) == nonLanguage.text)
+        try check(nonLanguage.displayed(.translationFirst, order: .original) == "Bonjour\nHola")
+        try check(CaptionParser.milliseconds("00:59:59,999") == 3599999)
+        try check(CaptionParser.milliseconds("01:60:02.123") == nil)
+        try check(CaptionParser.milliseconds("888888888888888:00:00.0") == nil)
+        try check(PlaybackRules.match([files[2]], video: video) == nil)
         return checks
     }
 }

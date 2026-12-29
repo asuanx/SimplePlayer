@@ -10,6 +10,7 @@ extension UIColor {
 
 final class CaptionOverlay: UIView {
     private let label = UILabel()
+    private let border = UILabel()
     private var values: [Cue] = []
     private var style = CaptionStyle()
     private var order = LineOrder.automatic
@@ -31,6 +32,11 @@ final class CaptionOverlay: UIView {
         label.isUserInteractionEnabled = false
         label.accessibilityIdentifier = "caption"
         label.isAccessibilityElement = true
+        border.numberOfLines = 0
+        border.textAlignment = .center
+        border.isUserInteractionEnabled = false
+        border.isAccessibilityElement = false
+        addSubview(border)
         addSubview(label)
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self, UITraitAccessibilityContrast.self]) {
             (view: CaptionOverlay, _: UITraitCollection) in view.render()
@@ -59,8 +65,7 @@ final class CaptionOverlay: UIView {
             let base = UIFont.systemFont(ofSize: size, weight: cue.bold ? .bold : .medium)
             var attrs: [NSAttributedString.Key: Any] = [
                 .font: base, .foregroundColor: UIColor(rgb: style.foreground),
-                .paragraphStyle: paragraph, .strokeColor: UIColor(rgb: style.outline),
-                .strokeWidth: -100 * style.stroke / Double(size),
+                .paragraphStyle: paragraph,
                 .obliqueness: cue.italic ? 0.18 : 0,
                 .underlineStyle: cue.underline ? NSUnderlineStyle.single.rawValue : 0
             ]
@@ -83,11 +88,20 @@ final class CaptionOverlay: UIView {
             if output.length > 0 { output.append(NSAttributedString(string: "\n", attributes: attrs)) }
             output.append(line)
         }
+        // Draw the outline behind a clean fill. A single stroked glyph can
+        // obscure thin CJK stems when UIKit centers the stroke on their edges.
+        let stroke = NSMutableAttributedString(attributedString: output)
+        stroke.addAttributes([.foregroundColor: UIColor(rgb: style.outline),
+                              .strokeColor: UIColor(rgb: style.outline),
+                              .strokeWidth: -200 * style.stroke / Double(size)],
+                             range: NSRange(location: 0, length: stroke.length))
+        border.attributedText = stroke
+        border.isHidden = output.length == 0
         label.attributedText = output
         label.accessibilityLabel = output.string
         label.isHidden = output.length == 0
         let alpha = traitCollection.accessibilityContrast == .high ? max(style.opacity, 0.65) : style.opacity
-        label.backgroundColor = UIColor.black.withAlphaComponent(CGFloat(alpha))
+        border.backgroundColor = UIColor.black.withAlphaComponent(CGFloat(alpha))
         setNeedsLayout()
     }
 
@@ -102,6 +116,7 @@ final class CaptionOverlay: UIView {
         let w = min(width, needed.width + 14)
         let y = safe.maxY - bottom - h - (available - h) * CGFloat(style.elevation)
         label.frame = CGRect(x: safe.midX - w / 2, y: y, width: w, height: h).integral
+        border.frame = label.frame
     }
 }
 

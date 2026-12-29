@@ -12,7 +12,8 @@ import sys,json
 groups=json.load(sys.stdin)["devices"]
 available=[d for runtime in sorted(groups,reverse=True) if "iOS" in runtime for d in groups[runtime] if d["name"].startswith("iPhone")]
 if not available: raise SystemExit("No iPhone runtime")
-print(available[0]["udid"])')"
+preferred=next((d for d in available if d['name'] in ['iPhone 17 Pro','iPhone 16 Pro','iPhone 17']),available[0])
+print(preferred['udid'])')"
 xcrun simctl bootstatus "$device" -b > out/boot.log &
 boot_pid=$!
 report="out/Tests-$(date +%s).xcresult"
