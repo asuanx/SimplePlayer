@@ -23,9 +23,14 @@ macOS 使用 Xcode 27.2。工程由校验后的固定版本 XcodeGen 生成，�
 ~~~bash
 bash Scripts/generate.sh
 bash Scripts/test.sh
+bash Scripts/device-build.sh
 ~~~
 
-仅在私有仓库中使用 [模拟器工作流](../../actions/workflows/simulator.yml)。真机导出需要另行配置签名、登记设备并手动触发。请阅读 [中文构建、签名和安装说明](docs/Build.md)，按 Ad Hoc、TestFlight 或借用 Mac 自测的条件选择。
+仅在私有仓库中使用 [模拟器和 iPhone Release 工作流](https://github.com/asuanx/SimplePlayer/actions/workflows/simulator.yml)。真机导出需要另行配置签名、登记设备并手动触发。请阅读 [中文构建、签名和安装说明](docs/Build.md)，按 Ad Hoc、TestFlight 或借用 Mac 自测的条件选择。
+
+## 大文件和同步复测
+
+Windows 运行 `python Scripts/stress.py` 可在 out/stress 生成本地 31 分钟的合成 MP4（约 2.34 GB）及 62 条 SRT，每分钟重复两处测试点。请确保至少 3 GB 可用空间。它们不会上传。将两件素材传入自己的 iPhone「文件」，在播放器里分别选取，比较 00:00:29 与 00:30:29 的对白、拖动响应和内存。原始 462 条字幕只在本人设备验收。
 
 ## 交付依据
 

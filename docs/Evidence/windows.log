@@ -1,0 +1,14 @@
+Swift version 6.4.4 (swift-6.4.4-RELEASE)
+Target: x86_64-unknown-windows-msvc
+Swift core assertions passed: 1190
+font Sans2.004 SHA256 OK
+vlc 3.7.5 SHA256 OK
+xcodegen 2.49.1 SHA256 OK
+Font cmap and PostScript name OK: 44810
+Resources, license files, synthetic archive, static checks, OTA escaping and profile validation OK
+av.mp4 h264 aac 35.000000 FFmpeg decode / seek / 2x OK
+av.mkv h264 aac 35.023000 FFmpeg decode / seek / 2x OK
+hevc.mov hevc aac 35.000000 FFmpeg decode / seek / 2x OK
+legacy.avi mpeg4 mp3 35.033333 FFmpeg decode / seek / 2x OK
+Truncated file rejected
+Local checks completed. Xcode results are separate.

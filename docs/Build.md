@@ -1,6 +1,6 @@
 # 编译与安装
 
-Windows 11 安装 Git、PowerShell 7、Python 3、FFmpeg 和 Swift for Windows（VS 2022 C++ 工具及 Windows SDK）。根目录运行 pwsh -File Scripts/check.ps1。只检查可移植逻辑、资源和脚本。iOS 需 Mac，使用 xcode-27 镜像的 Xcode 27.2，运行 bash Scripts/generate.sh，再运行 bash Scripts/test.sh。首次下载需访问 GitHub 与 VideoLAN。Bundle ID 在 project.yml 或 BUNDLE_ID 环境变量修改。无 Expo 入口。
+Windows 11 安装 Git、PowerShell 7、Python 3、FFmpeg 和 Swift for Windows（VS 2022 C++ 工具及 Windows SDK）。根目录运行 pwsh -File Scripts/check.ps1。只检查可移植逻辑、资源和脚本。iOS 需 Mac，使用 xcode-27 镜像的 Xcode 27.2，运行 bash Scripts/generate.sh，再运行 bash Scripts/test.sh。首次下载需访问 GitHub 与 VideoLAN。Bundle ID 在 project.yml 或 BUNDLE_ID 环境变量修改。无 Expo 入口。还可运行 bash Scripts/device-build.sh 验证 arm64 无签名 Release，包括框架嵌入、中文字库和测试样本隔离。此命令不导出 IPA。
 
 ## 私有云编译
 
@@ -33,7 +33,7 @@ gh run view 运行编号 --log-failed
 gh run download 运行编号 -n simulator-results -D out/ci
 ~~~
 
-如需手动复测，先查看 [Actions 使用量](https://github.com/settings/billing) 及 [预算与超支保护](https://github.com/settings/billing/budgets)。当前项目只用标准托管运行器，按账户当月包含的计算额与存储分别扣减，失败运行也消耗额度，私库可设 Actions 零额外预算且阻止超量。详见 [GitHub 计费](https://docs.github.com/en/billing/concepts/product-billing/github-actions)。模拟器任务限 20 分钟，产物保留三天。签名任务限 35 分钟，IPA 保留一天。无授权不要改付费设置。私有库部分保护功能受套餐限制，不能配审批时仅让本人保有写权限，先检查默认分支 SHA 和全部脚本，再操作签名。
+如需手动复测，先查看 [Actions 使用量](https://github.com/settings/billing) 及 [预算与超支保护](https://github.com/settings/billing/budgets)。当前项目只用标准托管运行器，按账户当月包含的计算额与存储分别扣减，失败运行也消耗额度，私库可设 Actions 零额外预算且阻止超量。详见 [GitHub 计费](https://docs.github.com/en/billing/concepts/product-billing/github-actions)。模拟器与无签名 Release 共用一个任务，限 20 分钟，产物保留三天。签名任务限 35 分钟，IPA 保留一天。无授权不要改付费设置。私有库部分保护功能受套餐限制，不能配审批时仅让本人保有写权限，先检查默认分支 SHA 和全部脚本，再操作签名。
 
 Mac 本地选择 DEVELOPER_DIR=/Applications/Xcode_27.2.app/Contents/Developer，先 export 该变量。BUNDLE_ID=com.yourcompany.simpleplayer bash Scripts/generate.sh 可以覆盖标识；随后 open SimplePlayer.xcodeproj，选择共享 SimplePlayer 方案。若测试后要真机运行，先重新生成干净工程。测试工程的 Vendor/Generated 为模拟器专用合成资源。Xcode 自测用自动签名，Ad Hoc 导出工作流用手动签名。确认 Release 的 .app 无 Generated 文件夹。
 

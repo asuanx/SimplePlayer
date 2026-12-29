@@ -15,6 +15,10 @@ if (Test-Path .local/actionlint.exe) { & .local/actionlint.exe }
 elseif (Get-Command actionlint -ErrorAction SilentlyContinue) { actionlint }
 else { Write-Warning "actionlint not installed. Workflow lint skipped." }
 if ($LASTEXITCODE) { throw "actionlint failed" }
-git diff --check
-if ($LASTEXITCODE) { throw 'Whitespace errors' }
+if (Test-Path -LiteralPath .git) {
+    git diff --check
+    if ($LASTEXITCODE) { throw 'Whitespace errors' }
+} else {
+    Write-Output 'Source archive without .git; Git diff check not applicable.'
+}
 Write-Output 'Local checks completed. Xcode results are separate.'

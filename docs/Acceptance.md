@@ -2,36 +2,73 @@
 
 执行 Scripts/check.ps1、Scripts/test.sh，真机使用 Build.md 安装。按下表测试；未验证表示没有运行该层级，后续实测记录按编号补充。各文件路径相对仓库根目录。
 
-|编号|委托项及复现|实现与证据入口|初始状态|
+|编号|委托项及复现|实现与证据入口|结果和范围|
 |---|---|---|---|
-|R01|§1 检查环境、原文一致、目录规范、版本与许可|AGENTS.md、docs、Dependencies.lock.json、Scripts/check.ps1|未验证|
-|U01|§2 首页空态、选择、最近与继续互斥、侧滑|Features/Home.swift、Tests/UI|未验证|
-|U02|§2 两点字幕、更多、系统全屏返回、表单、确认与失败弹窗|Features、Playback、Tests/UI|未验证|
-|U03|§2/7 小大屏、横竖、超大字、深浅色、对比度、减少动态、VoiceOver、44pt|Features、Design.md，真机逐屏检查|未验证|
-|F01|§3 原地、复制、云占位、断网、重启、移动重授权及同名异目录|Storage、Tests/Core，真机逐项重开|未验证|
-|F02|§3 独立选择、大小写和置灰、所有文件、取消、坏文件保留，授权目录手选优先、同名、语言、关闭|Storage、Playback、Tests/Core|未验证|
-|P01|§3 AVKit 与备用、单次切换、授权/DRM/损坏/缺音轨/编码错误|Playback、Tests/Core，矩阵见下|未验证|
-|P02|§3 定位、±10 秒、速率、音轨、填充、手势开关、系统音量、退出亮度|Features/Player.swift，逐个操作|未验证|
-|P03|§3/5 自动锁屏、来电、后台、耳机、画中画、外播、退出无声|App、Playback，真机中断并返回|未验证|
-|H01|§3/5 五秒、暂停、跳转、退出、后台、完播重开、禁用、删除及清空后源文件仍在|Storage、Tests/Core、Tests/Apple|未验证|
-|S01|§4 四种格式、BOM、换行、坏条目、标签、矢量、样式、乱序与脚本|Subtitles、Tests/Core|未验证|
-|S02|§4 编码、歧义预览、手选记忆、无效字节|Subtitles、Storage、Tests/Core|未验证|
-|S03|§4 叠层、中文覆盖、内嵌冲突、双语五模式、混排、手选行序、样式重置和预览|Subtitles、Features、Tests/Apple|未验证|
-|S04|§4 毫秒边界、重叠、偏移、正负输入、归零、信息与首条跳转|Subtitles、Playback、Tests/Core|未验证|
-|L01|§5 无上传与云同步、锁可用性、密码、取消、重试、任务快照、选取不误锁|App、Storage，飞行模式及真机后台|未验证|
-|B01|§6 可生成、图标、测试、Bundle ID、私有 CI、导出与清理|project.yml、Scripts、.github/workflows|未验证|
-|B02|§6/7 设备登记、受限 HTTPS、首次安装、升级保留、到期撤销、TestFlight|Build.md、Scripts，真机|未验证|
-|A01|§7 两引擎 0–15 秒 TEST 123/中文字幕测试，29–31.180 秒指定问句，查画面与字形|Tests/UI、Tests/Generated|未验证|
-|A02|§7 462 条双语，首条 22.500、第三条 29.000；原件限本人手机|Tests/Core，合成与原件分开|未验证|
-|A03|§7 旋转、全屏、密集拖动、0.5×/2×、±1 秒、重叠空白；60fps 录屏对照烧录时间逐帧读进出误差，记录机型与最大值，目标 ≤150ms|Playback、Tests/Generated|未验证|
-|A04|§7 以下四种编码与截断损坏文件，逐个检查声音、画面、拖动、倍速、字幕|Scripts、Tests/UI|未验证|
-|A05|§7 真机 >2 GB，连续换片十次，播放三十分钟，Instruments 查旧会话、内存趋势、漂移、后台和亮度|Playback、Storage|未验证|
+|R01|§1 检查环境、原文一致、目录规范、版本与许可|AGENTS.md、docs、Dependencies.lock.json、Scripts/check.ps1|通过 · Windows 日志、原文 SHA256、依赖校验|
+|U01|§2 首页空态、选择、最近与继续互斥、侧滑|Features/Home.swift、Tests/UI|设置入口通过；空态手选、侧滑与历史分组交互未验证|
+|U02|§2 两点字幕、更多、系统全屏返回、表单、确认与失败弹窗|Features、Playback、Tests/UI|字幕菜单、关闭及设置进出通过；手选与全屏切换未验证|
+|U03|§2/7 小大屏、横竖、超大字、深浅色、对比度、减少动态、VoiceOver、44pt|Features、Design.md，真机逐屏检查|模拟器竖屏截图已检查；横屏、大字、辅助设置和 VoiceOver 未验证|
+|F01|§3 原地、复制、云占位、断网、重启、移动重授权及同名异目录|Storage、Tests/Core，真机逐项重开|通过 · 异目录键隔离、临时文件书签；提供方、移动、复制和断网真机未验证|
+|F02|§3 独立选择、大小写和置灰、所有文件、取消、坏文件保留，授权目录手选优先、同名、语言、关闭|Storage、Playback、Tests/Core|通过 · 授权临时目录、类型和文件头、同名及语言后缀排序、错误保留；系统选取取消与权限真机未验证|
+|P01|§3 AVKit 与备用、单次切换、授权/DRM/损坏/缺音轨/编码错误|Playback、Tests/Core，矩阵见下|通过 · 切换判定、原生与备用路径、截断错误；真实 DRM 和缺音轨未验证|
+|P02|§3 定位、±10 秒、速率、音轨、填充、手势开关、系统音量、退出亮度|Features/Player.swift，逐个操作|通过 · 模拟器前进十秒两次、MP4 精确定位与倍速切换；多音轨、手势、音量、亮度、全屏未验证|
+|P03|§3/5 自动锁屏、来电、后台、耳机、画中画、外播、退出无声|App、Playback，真机中断并返回|未验证 · 需要真机中断、耳机与外部屏幕|
+|H01|§3/5 五秒、暂停、跳转、退出、后台、完播重开、禁用、删除及清空后源文件仍在|Storage、Tests/Core、Tests/Apple|通过 · SwiftData 内存库、进度覆盖、清除不删源；跨启动与后台落盘未验证|
+|S01|§4 四种格式、BOM、换行、坏条目、标签、矢量、样式、乱序与脚本|Subtitles、Tests/Core|通过 · Windows Swift 合成回归和模拟器 XCTest|
+|S02|§4 编码、歧义预览、手选记忆、无效字节|Subtitles、Storage、Tests/Core|通过 · 两端解码字节与记忆存储；选择预览及文件提供方实操未验证|
+|S03|§4 叠层、中文覆盖、内嵌冲突、双语五模式、混排、手选行序、样式重置和预览|Subtitles、Features、Tests/Apple|通过 · 注册、字形和双语规则；画面另见 A01，内嵌冲突与样式交互未验证|
+|S04|§4 毫秒边界、重叠、偏移、正负输入、归零、信息与首条跳转|Subtitles、Playback、Tests/Core|通过 · 时间轴、±1 秒、半开边界和重叠；表单输入交互未验证|
+|L01|§5 无上传与云同步、锁可用性、密码、取消、重试、任务快照、选取不误锁|App、Storage，飞行模式及真机后台|通过 · 静态检查、无业务网络 API；认证和真机断网、抓包、任务快照未验证|
+|B01|§6 可生成、图标、测试、Bundle ID、私有 CI、导出与清理|project.yml、Scripts、.github/workflows|通过 · 云端工程生成、模拟器、无签名 Release；签名导出未验证|
+|B02|§6/7 设备登记、受限 HTTPS、首次安装、升级保留、到期撤销、TestFlight|Build.md、Scripts，真机|通过 · 合成 IPA 的 manifest 生成与描述文件拒绝分支；真实安装与升级未验证|
+|A01|§7 两引擎 0–15 秒 TEST 123/中文字幕测试，29–31.180 秒指定问句，查画面与字形|Tests/UI、Tests/Generated|通过 · 首次描边过重；修复后两条路径截图复查通过|
+|A02|§7 462 条双语，首条 22.500、第三条 29.000；原件限本人手机|Tests/Core，合成与原件分开|通过 · 462 条合成回归；本人原件未验证|
+|A03|§7 旋转、全屏、密集拖动、0.5×/2×、±1 秒、重叠空白；60fps 录屏对照烧录时间逐帧读进出误差，记录机型与最大值，目标 ≤150ms|Playback、Tests/Generated|通过 · 算法、跳转与屏幕片段；逐帧误差及完整压力场景未验证|
+|A04|§7 以下四种编码与截断损坏文件，逐个检查声音、画面、拖动、倍速、字幕|Scripts、Tests/UI|通过 · 四种合成视频及截断错误；分项见下|
+|A05|§7 真机 >2 GB，连续换片十次，播放三十分钟，Instruments 查旧会话、内存趋势、漂移、后台和亮度|Playback、Storage|未验证 · 需 iPhone、本人本地大文件和 Instruments|
 
 ## 媒体矩阵
 
 |输入|实际引擎|声音|画面|定位|倍速|字幕|
 |---|---|---|---|---|---|---|
-|MP4 H.264 AAC|未验证|未验证|未验证|未验证|未验证|未验证|
-|MOV HEVC AAC|未验证|未验证|未验证|未验证|未验证|未验证|
-|MKV H.264 AAC|未验证|未验证|未验证|未验证|未验证|未验证|
-|AVI MPEG-4 MP3|未验证|未验证|未验证|未验证|未验证|未验证|
+|MP4 H.264 AAC|AVPlayer|未实听|通过|通过，含 29 秒精确跳转|0.5× 设置和 2× 播放推进通过，速率精度未测|双语及问句通过|
+|MOV HEVC AAC|AVPlayer|未实听|通过|前进按钮通过|iOS 未验证|双语及问句通过|
+|MKV H.264 AAC|MobileVLCKit 强制路径|未实听|通过|前进按钮通过|iOS 未验证|双语及问句通过|
+|AVI MPEG-4 MP3|MobileVLCKit 自动切换|未实听|通过|前进按钮通过|iOS 未验证|双语及问句通过|
+
+## 测试证据与复现细节
+
+- Windows 日志见 [windows.log](Evidence/windows.log)。脚本会解开校验后的 Tests/Synthetic.zip，生成 Tests/Generated。每个正常样本 35 秒，480 × 270，60 fps，深蓝底、画面上方带毫秒时间码，音轨是低音量 330 Hz 校验信号。Windows FFmpeg 成功完成四路全程音视频解码、29 秒定位、2 倍速滤镜，拒绝 8 字节截断文件。此结果不能证明 iOS 实际扬声器或蓝牙输出。
+- CI 实际使用 GitHub xcode-27-arm64、Xcode 27.2 (27B52)、iOS Simulator SDK 27.2。第一轮 [352eb94](https://github.com/asuanx/SimplePlayer/actions/runs/52551950490) 字体 API 编译失败；第二轮 [7592e7b](https://github.com/asuanx/SimplePlayer/actions/runs/52553001463) SwiftUI 名称冲突。均已修复。
+- 第三轮 [34bccf0](https://github.com/asuanx/SimplePlayer/actions/runs/52553867448) iPhone Duo 模拟器，4 个单元测试及 6 个 UI 测试均通过。见 [XCTest 结果](Evidence/52553867448/xcode.log)。人工查看两引擎共八张截图时发现默认描边压住笔画，判定视觉失败。保留 [修复前示例](Evidence/52553867448/mkv-intro.png)。后改用下层描边、上层独立填色。
+- 第四轮 [0dafef9](https://github.com/asuanx/SimplePlayer/actions/runs/52555323328) 无签名 iPhone Release 编译、架构和随包资源检查通过，模拟器步骤因 shell 引号截断选机脚本失败。已把选择逻辑独立为 Scripts/simulator.py 并增加测试。
+- UI 自动化仅在 Debug 模拟器环境接受白名单合成文件名。让程序按真实路径读取媒体和字幕，检查第一条双语、点两次前进十秒，等到第二条问句并再次截图，打开字幕菜单后手动关闭。MKV 用例显式要求备用引擎，AVI 用默认探测。截图证明对应时刻可见，单帧不足以推导边界误差或声音。
+- 从私库下载指定运行的 simulator-results 后，可执行 python Scripts/evidence.py 运行编号 out/ci 导出原始测试截图与日志摘要。完整原始日志保留在 GitHub 运行记录，xcresult 及本地日志从工作流产物下载。只应使用合成素材测试运行。脚本不会自动发布或上传。
+- 复测原件时，只在本人设备打开影片和本地 462 条 SRT。确认有效数、首条 00:00:22.500，第三条 00:00:29.000，依次测试 +1000、-1000 和 0。不可将本人截图、视频、文件名或对白上传 CI。
+- 测量误差时，用另一台 60 fps 或更快设备对准合成影片的时间码与字幕，禁止录入个人内容。记录首次可见、最后消失时画面烧录的时间，与 0、15000、29000、31180 毫秒加偏移逐项相减，分别测试正常速度、0.5×、2×、拖动后和全屏。首帧及拖动期间单独标记，写明机型、系统、帧率、各场景最大绝对误差。30 分钟长测用 python Scripts/stress.py 生成 out/stress/clock-31min.mp4 及同名 SRT。Windows 已生成 2,341,484,928 字节、1,860 秒、62 条字幕，FFmpeg 定位 30:29 后解码 2 秒成功。需要在 iPhone 上比较首尾漂移，记录 Instruments 曲线。
+
+### 字幕可读性修复后
+
+[第五轮 c2f99e2](https://github.com/asuanx/SimplePlayer/actions/runs/52555783242) 使用 iPhone 17 模拟器。单元测试 6/6 和 UI 测试 6/6 通过，[XCTest 与 Release 日志摘要](Evidence/52555783242/xcode.log)。实际检查下列八张截图，时间码落在目标区间，白色字芯清晰，黑色描边可见，没有方块、乱码和残留控制标签。两组界面的引擎由 AVKit 与备用系统滑块控制区辨认。
+
+|样本|首条双语|第二条问句|
+|---|---|---|
+|MP4|[01.933](Evidence/52555783242/mp4-intro.png)|[29.617](Evidence/52555783242/mp4-29.png)|
+|MOV|[01.250](Evidence/52555783242/mov-intro.png)|[29.100](Evidence/52555783242/mov-29.png)|
+|MKV|[01.900](Evidence/52555783242/mkv-intro.png)|[29.533](Evidence/52555783242/mkv-29.png)|
+|AVI|[01.233](Evidence/52555783242/avi-intro.png)|[30.183](Evidence/52555783242/avi-29.png)|
+
+模拟器无需付费签名。Release 使用 generic/platform=iOS，检查可执行文件和 MobileVLCKit 的 arm64 架构、字体存在、无测试目录。尚未生成签名 IPA、上传 TestFlight、部署 HTTPS、实机安装或分发。本人原件和真机素材均未进入此项目。警告中包含 MPVolumeView.showsRouteButton 已弃用（保留公开属性隐藏路由入口）、无 AppIntents 依赖的元数据跳过。第五轮还报告音频激活可能阻塞主线程，后续已将该调用移至串行后台队列。
+
+### 最终应用代码验证
+
+[第六轮 2d4db64](https://github.com/asuanx/SimplePlayer/actions/runs/52557429587) 成功。iPhone 17 模拟器重新执行 6 项单元测试和 6 项 UI 测试，全部通过。无签名 iPhone Release 构建成功。参见 [本轮测试与构建日志](Evidence/52557429587/xcode.log)。音频会话主线程警告已消失。仍有系统音量视图路由按钮属性弃用、无 AppIntents 依赖的元数据提示及模拟器启动指标记录失败，未造成测试失败。系统音量滑块在该模拟器不可用，待实机核对。
+
+|最终截图|双语|问句|
+|---|---|---|
+|MP4|[00.850](Evidence/52557429587/mp4-intro.png)|[29.700](Evidence/52557429587/mp4-29.png)|
+|MOV|[01.250](Evidence/52557429587/mov-intro.png)|[29.083](Evidence/52557429587/mov-29.png)|
+|MKV|[02.650](Evidence/52557429587/mkv-intro.png)|[29.300](Evidence/52557429587/mkv-29.png)|
+|AVI|[01.067](Evidence/52557429587/avi-intro.png)|[29.183](Evidence/52557429587/avi-29.png)|
+
+后续提交只整理报告、测试辅助脚本及交付说明，不改变上述应用、Xcode 工程和 CI 执行路径。Windows 的可移植测试与模拟器、无签名 Release 通过，仍须按上表完成真机验收。签名、分发、实际安装均未执行。

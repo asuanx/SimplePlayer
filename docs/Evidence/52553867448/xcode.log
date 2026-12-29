@@ -1,0 +1,12 @@
+simulator.log
+Test Case '-[SimplePlayerTests.CoreTests testRegression]' passed (0.106 seconds).
+Test Case '-[SimplePlayerTests.Integration testFailedImportKeepsPrevious]' passed (0.040 seconds).
+Test Case '-[SimplePlayerTests.Integration testHistory]' passed (0.019 seconds).
+Test Case '-[SimplePlayerTests.Integration testRegisteredFont]' passed (0.002 seconds).
+Test Case '-[SimplePlayerUITests.PlayerFlow testAVI]' passed (42.415 seconds).
+Test Case '-[SimplePlayerUITests.PlayerFlow testCompatible]' passed (19.294 seconds).
+Test Case '-[SimplePlayerUITests.PlayerFlow testDamaged]' passed (9.760 seconds).
+Test Case '-[SimplePlayerUITests.PlayerFlow testHEVC]' passed (20.384 seconds).
+Test Case '-[SimplePlayerUITests.PlayerFlow testNative]' passed (20.355 seconds).
+Test Case '-[SimplePlayerUITests.PlayerFlow testSettings]' passed (11.228 seconds).
+** TEST SUCCEEDED **

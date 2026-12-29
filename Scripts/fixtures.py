@@ -33,5 +33,5 @@ names = ["av.mp4", "av.mkv", "hevc.mov", "legacy.avi", "broken.mp4", "captions.s
 with zipfile.ZipFile("../Synthetic.zip", "w", zipfile.ZIP_DEFLATED) as z:
     for name in names:
         z.write(name)
-Path("../Synthetic.sha256").write_text(hashlib.sha256(Path("../Synthetic.zip").read_bytes()).hexdigest() + "  Tests/Synthetic.zip\n")
+Path("../Synthetic.sha256").write_text(hashlib.sha256(Path("../Synthetic.zip").read_bytes()).hexdigest() + "  Tests/Synthetic.zip\n", newline="\n")
 print("Synthetic archive bytes:", Path("../Synthetic.zip").stat().st_size)

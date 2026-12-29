@@ -1,0 +1,16 @@
+simulator.log
+Test Case '-[SimplePlayerTests.CoreTests testRegression]' passed (0.119 seconds).
+Test Case '-[SimplePlayerTests.Integration testFailedImportKeepsPrevious]' passed (0.068 seconds).
+Test Case '-[SimplePlayerTests.Integration testFolderSelectionAndValidation]' passed (0.024 seconds).
+Test Case '-[SimplePlayerTests.Integration testHistory]' passed (0.021 seconds).
+Test Case '-[SimplePlayerTests.Integration testRealPlaybackAndCleanup]' passed (1.949 seconds).
+Test Case '-[SimplePlayerTests.Integration testRegisteredFont]' passed (0.003 seconds).
+Test Case '-[SimplePlayerUITests.PlayerFlow testAVI]' passed (22.476 seconds).
+Test Case '-[SimplePlayerUITests.PlayerFlow testCompatible]' passed (19.661 seconds).
+Test Case '-[SimplePlayerUITests.PlayerFlow testDamaged]' passed (9.157 seconds).
+Test Case '-[SimplePlayerUITests.PlayerFlow testHEVC]' passed (19.687 seconds).
+Test Case '-[SimplePlayerUITests.PlayerFlow testNative]' passed (18.901 seconds).
+Test Case '-[SimplePlayerUITests.PlayerFlow testSettings]' passed (10.864 seconds).
+** TEST SUCCEEDED **
+device-build.log
+** BUILD SUCCEEDED **
