@@ -63,7 +63,7 @@ import Observation
         rate = prefs.rate
         loading = Task { [weak self] in
             do {
-                let opened = try await background {
+                let opened = try await readOffMain {
                     if let url { return try LocalFiles.video(url, copy: copy) }
                     guard let ref = restore?.video else { throw Failure.permission }
                     return try LocalFiles.video(ref.resolve(), copy: false)
@@ -312,11 +312,11 @@ import Observation
         textGeneration = key
         let name = entry?.video.name ?? ""
         let path = ref?.key ?? url.map(PlaybackRules.key)
-        let preferred = choose ? nil : library.entries.first { $0.subtitle?.key == path && path != nil }?.charset
+        let preferred: Charset? = choose || !prefs.history ? nil : path.flatMap { library.charset(for: $0) }
         importing = Task { [weak self] in
             defer { if self?.textGeneration == key { self?.reading = false } }
             do {
-                let result: ImportedText? = try await background {
+                let result: ImportedText? = try await readOffMain {
                     var file = ref
                     if let folder {
                         guard let match = try LocalFiles.auto(folder, video: name) else { return nil }
@@ -325,7 +325,10 @@ import Observation
                     return try LocalFiles.subtitle(url, ref: file, preferred: preferred)
                 }
                 guard let self, let result, self.textGeneration == key, !Task.isCancelled else { return }
-                if result.choices.count == 1 { self.accept(result, result.choices[0]) }
+                if !choose, self.prefs.history, let saved = self.library.charset(for: result.ref.key),
+                   let choice = result.choices.first(where: { $0.charset == saved }) {
+                    self.accept(result, choice)
+                } else if result.choices.count == 1 { self.accept(result, result.choices[0]) }
                 else { self.pending = result }
             } catch {
                 guard let self, self.textGeneration == key, !Task.isCancelled else { return }
@@ -339,6 +342,7 @@ import Observation
     func accept(_ data: ImportedText, _ choice: DecodedSubtitle) {
         entry?.subtitle = data.ref
         entry?.charset = choice.charset
+        if prefs.history && entry != nil { library.rememberCharset(choice.charset, for: data.ref.key) }
         entry?.disabled = false
         timeline = choice.timeline
         pending = nil

@@ -25,7 +25,12 @@ final class Integration: XCTestCase {
         db.save(b)
         db.remove(a.id)
         XCTAssertEqual(db.entries.map(\.id), [b.id])
+        db.rememberCharset(.gb, for: "A")
+        db.rememberCharset(.big5, for: "B")
+        XCTAssertEqual(db.charset(for: "A"), .gb)
+        XCTAssertEqual(db.charset(for: "B"), .big5)
         db.remove()
+        XCTAssertNil(db.charset(for: "A"))
         XCTAssertTrue(db.entries.isEmpty)
         XCTAssertTrue(FileManager.default.fileExists(atPath: url.path))
     }

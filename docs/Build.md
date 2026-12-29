@@ -19,3 +19,34 @@ Windows 11 安装 Git、PowerShell 7、Python 3、FFmpeg 和 Swift for Windows�
 TestFlight 使用 App Store Connect 应用记录和分发签名，在获授权的 Mac 用 Xcode Archive → Distribute App → App Store Connect 上传，完成合规问题，测试页新建外部组、提交 Beta 审核、邮件邀请，朋友在 TestFlight 安装。每个构建最长 90 天，提前提高构建号上传并给组开放更新，不提交公开 App Store 发布。免费个人账号仅用连接真机的 Mac，Xcode 加账号选 Personal Team、自动签名、唯一 ID、打开开发者模式后 Run，描述文件约 7 天后需重签。
 
 参考 [Apple 账号](https://developer.apple.com/help/account/basics/about-your-developer-account/)、[Ad Hoc](https://developer.apple.com/help/account/provisioning-profiles/create-an-ad-hoc-provisioning-profile)、[TestFlight](https://developer.apple.com/testflight/)、[GitHub 签名](https://docs.github.com/en/actions/how-tos/deploy/deploy-to-third-party-platforms/sign-xcode-applications)、[镜像清单](https://github.com/actions/runner-images/blob/main/images/macos/xcode-27-arm64-Readme.md)。
+
+## 可复现操作
+
+本次 Windows 11 专业版 26100 使用 PowerShell 7、Swift 6.4.4、Windows SDK 10.0.26100、VS 2022 Build Tools、Python 3.12、Git for Windows、FFmpeg 9。新电脑从 [Swift Windows 安装页](https://www.swift.org/install/windows/) 安装 Swift 并确认 swiftc --version；此工作区 .local/kit 是独立工具链，不提交。可选 python -m pip install fonttools 检查字体映射，actionlint 1.7.12 检查工作流。其内置标签表较旧，.github/actionlint.yaml 显式登记已实跑的托管标签 xcode-27。脚本会先执行生产 Swift 逻辑，再做全源语法、授权材料格式、资源哈希及 FFmpeg 测试。合成视频已随源码提供，重建才需 python Scripts/fixtures.py，生成后检查 Tests/Synthetic.sha256 并一并更新。严禁换成个人媒体。
+
+~~~powershell
+git clone git@github.com:asuanx/SimplePlayer.git
+Set-Location SimplePlayer
+pwsh -File Scripts/check.ps1
+gh run list --workflow simulator.yml
+gh run view 运行编号 --log-failed
+gh run download 运行编号 -n simulator-results -D out/ci
+~~~
+
+如需手动复测，先查看 [Actions 使用量](https://github.com/settings/billing) 及 [预算与超支保护](https://github.com/settings/billing/budgets)。当前项目只用标准托管运行器，按账户当月包含的计算额与存储分别扣减，失败运行也消耗额度，私库可设 Actions 零额外预算且阻止超量。详见 [GitHub 计费](https://docs.github.com/en/billing/concepts/product-billing/github-actions)。模拟器任务限 20 分钟，产物保留三天。签名任务限 35 分钟，IPA 保留一天。无授权不要改付费设置。私有库部分保护功能受套餐限制，不能配审批时仅让本人保有写权限，先检查默认分支 SHA 和全部脚本，再操作签名。
+
+Mac 本地选择 DEVELOPER_DIR=/Applications/Xcode_27.2.app/Contents/Developer，先 export 该变量。BUNDLE_ID=com.yourcompany.simpleplayer bash Scripts/generate.sh 可以覆盖标识；随后 open SimplePlayer.xcodeproj，选择共享 SimplePlayer 方案。若测试后要真机运行，先重新生成干净工程。测试工程的 Vendor/Generated 为模拟器专用合成资源。Xcode 自测用自动签名，Ad Hoc 导出工作流用手动签名。确认 Release 的 .app 无 Generated 文件夹。
+
+### 在 Windows 生成安装页
+
+1. 在仓库 Actions → Ad Hoc export → Run workflow 选择受信任的默认分支。先确认环境账户、预算与完整证书。脚本从描述文件读取 UUID，匹配证书指纹和私钥，使用 release-testing 导出，无自动发布。安装包含设备描述，限制仓库和产物访问。下载 registered-devices 压缩包到项目外并解压，或在项目内使用已忽略的 out/。
+2. 核验可使用 Mac 的 security cms -D -i 文件路径 仅在本地检查 TeamIdentifier、Entitlements、ProvisionedDevices、ExpirationDate，使用 security find-identity -v -p codesigning 核查有效签名身份。Windows 可将 IPA 作为 zip 解包，取 Payload 下的 embedded.mobileprovision，通过 OpenSSL cms -verify -inform DER -in 文件路径 -noverify -out out/profile.plist 读出字段，再在本地用 Python plistlib 读取。-noverify 仅用于查字段，不能认证证书链。不得把设备列表或证书传给在线解析站。
+3. 在已有、支持短时签名 URL 的私有对象存储或自管 HTTPS 网关准备两个对象地址，例如 builds/版本号/player.ipa 和 builds/版本号/manifest.plist。禁止列目录，使用可信 TLS 证书，IPA 类型 application/octet-stream，plist 类型 application/xml。先上传 IPA，预签两个对象的 GET（可先为尚未上传的 plist 签发读取地址），有效期足够覆盖安装。确保访问凭证不会写进公开网页或日志。
+4. 运行 python Scripts/install.py out/SimplePlayer.ipa，依提示先粘贴 IPA 签名地址，再粘贴 manifest 签名地址。脚本从 IPA 读取真实 Bundle ID 与 CFBundleVersion，输出 out/install/manifest.plist 和 out/install/index.html，全程不上传。将 plist 放到预签的路径，安装页放在有访问限制的站点，只有本人及登记的朋友可访问。更新签名 URL 后重新生成整套文件。用未登录浏览器测试两个短时链接能直接返回各自文件。手机用 Safari 打开受限页面，点「安装到此设备」。若系统策略不允许网页安装，回到已登记设备的 Mac 安装流程。
+5. 验收需原地升级，核查应用启动、字幕及历史保留，不卸载旧版。手动导出工作流用 GitHub run number 作构建号，本地归档也需提高 CURRENT_PROJECT_VERSION。到期前重复导出并更新页面。Ad Hoc、TestFlight 及 Personal Team 不共用描述文件。
+
+### 故障定位
+
+- 下载中断或校验不符时删除 Vendor 内对应下载缓存后重试，勿跳过 SHA。XcodeGen 校验失败看 .generated.yml、project.yml 和版本。找不到模拟器时核对 xcrun simctl list devices available 与目标 SDK。
+- 编译失败先看 simulator.log 的首个 error 和前后文件位置；UI 失败用 Mac 的 Xcode 打开 xcresult，查看失败断言和截图。Windows 可查看导出的截图。不得上传用户原视频作为复现材料。
+- 签名任务因缺 Secret、Team 不匹配、描述过期、证书无私钥等会提前中止。为防止泄露，签名日志不上传。确认使用的是 Apple Distribution、显式 App ID 和包含目标设备的 Ad Hoc 文件；归档出错请在可信 Mac 本地用相同参数复现。GitHub 临时运行器销毁前清除钥匙串及导入的文件。

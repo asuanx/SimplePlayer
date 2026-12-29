@@ -65,7 +65,7 @@ struct Settings: View {
             .sheet(isPresented: $folderPicker) {
                 FilePicker(.folder) { url in
                     Task {
-                        do { prefs.folder = try await background { try LocalFiles.folder(url) } }
+                        do { prefs.folder = try await readOffMain { try LocalFiles.folder(url) } }
                         catch { message = Failure.permission.localizedDescription }
                     }
                 }
@@ -83,7 +83,7 @@ struct Licenses: View {
         ScrollView { Text(text).font(.footnote).textSelection(.enabled).padding() }
             .navigationTitle("第三方许可")
             .task {
-                text = (try? await background {
+                text = (try? await readOffMain {
                     try ["Notices","OFL","LGPL"].map { name in
                         guard let url = Bundle.main.url(forResource: name, withExtension: "txt") else { throw Failure.storage }
                         return try String(contentsOf: url, encoding: .utf8)

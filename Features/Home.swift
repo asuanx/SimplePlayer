@@ -61,7 +61,7 @@ private struct Copies: View {
             .navigationTitle("本机副本")
             .toolbar { Button("完成") { dismiss() } }
             .task {
-                do { files = try await background { try LocalFiles.localCopies() } }
+                do { files = try await readOffMain { try LocalFiles.localCopies() } }
                 catch { failed = true }
             }
         }

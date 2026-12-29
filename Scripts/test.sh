@@ -15,8 +15,15 @@ if not available: raise SystemExit("No iPhone runtime")
 print(available[0]["udid"])')"
 xcrun simctl bootstatus "$device" -b > out/boot.log &
 boot_pid=$!
-trap 'wait "$boot_pid" || true' EXIT
+report="out/Tests-$(date +%s).xcresult"
+export_screens() {
+    wait "$boot_pid" || true
+    if [[ -d "$report" ]]; then
+        xcrun xcresulttool export attachments --path "$report" --output-path out/screenshots || echo "Attachments remain in xcresult"
+    fi
+}
+trap export_screens EXIT
 xcodebuild -project SimplePlayer.xcodeproj -scheme SimplePlayer -configuration Debug \
   -destination "platform=iOS Simulator,id=$device" -derivedDataPath .build/DerivedData \
-  -parallel-testing-enabled NO -resultBundlePath "out/Tests-$(date +%s).xcresult" \
-  CODE_SIGNING_ALLOWED=NO test | tee out/simulator.log
+  -parallel-testing-enabled NO -resultBundlePath "$report" \
+  CODE_SIGNING_ALLOWED=NO SWIFT_COMPILATION_MODE=wholemodule test | tee out/simulator.log

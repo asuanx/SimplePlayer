@@ -155,7 +155,7 @@ enum LocalFiles {
     }
 }
 
-func background<T>(_ work: @escaping () throws -> T) async throws -> T {
+func readOffMain<T>(_ work: @escaping () throws -> T) async throws -> T {
     let job = Task.detached(priority: .userInitiated) { try work() }
     return try await withTaskCancellationHandler(operation: { try await job.value }, onCancel: { job.cancel() })
 }

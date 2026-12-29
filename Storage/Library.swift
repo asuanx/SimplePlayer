@@ -25,6 +25,15 @@ struct Entry: Codable, Identifiable {
     }
 }
 
+@Model final class EncodingChoice {
+    @Attribute(.unique) var fileKey: String
+    var charset: String
+    init(key: String, charset: Charset) {
+        fileKey = key
+        self.charset = charset.rawValue
+    }
+}
+
 @MainActor @Observable final class Library {
     private var context: ModelContext?
     var entries: [Entry] = []
@@ -33,12 +42,29 @@ struct Entry: Codable, Identifiable {
     init(inMemory: Bool = false) {
         do {
             let config = ModelConfiguration(isStoredInMemoryOnly: inMemory, cloudKitDatabase: .none)
-            let container = try ModelContainer(for: Watch.self, configurations: config)
+            let container = try ModelContainer(for: Watch.self, EncodingChoice.self, configurations: config)
             let db = ModelContext(container)
             context = db
             entries = try db.fetch(FetchDescriptor<Watch>()).map { try JSONDecoder().decode(Entry.self, from: $0.data) }
                 .sorted { $0.updated > $1.updated }
         } catch { failed = true }
+    }
+
+    func charset(for key: String) -> Charset? {
+        guard let context else { return nil }
+        let query = FetchDescriptor<EncodingChoice>(predicate: #Predicate { $0.fileKey == key })
+        guard let found = try? context.fetch(query).first else { return nil }
+        return Charset(rawValue: found.charset)
+    }
+
+    func rememberCharset(_ encoding: Charset, for key: String) {
+        guard let context else { return }
+        do {
+            let query = FetchDescriptor<EncodingChoice>(predicate: #Predicate { $0.fileKey == key })
+            if let row = try context.fetch(query).first { row.charset = encoding.rawValue }
+            else { context.insert(EncodingChoice(key: key, charset: encoding)) }
+            try context.save()
+        } catch { context.rollback(); failed = true }
     }
 
     func save(_ value: Entry) {
@@ -58,6 +84,13 @@ struct Entry: Codable, Identifiable {
     func remove(_ id: UUID? = nil) {
         guard let context else { failed = true; return }
         do {
+            if id == nil {
+                try context.delete(model: EncodingChoice.self)
+            } else if let key = entries.first(where: { $0.id == id })?.subtitle?.key,
+                      !entries.contains(where: { $0.id != id && $0.subtitle?.key == key }) {
+                let query = FetchDescriptor<EncodingChoice>(predicate: #Predicate { $0.fileKey == key })
+                for row in try context.fetch(query) { context.delete(row) }
+            }
             for row in try context.fetch(FetchDescriptor<Watch>()) where id == nil || row.id == id {
                 context.delete(row)
             }
