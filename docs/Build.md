@@ -10,7 +10,9 @@ Windows 11 安装 Git、PowerShell 7、Python 3、FFmpeg 和 Swift for Windows�
 
 ### 小屏和辅助功能
 
-手动触发 iOS simulator 时可选 display_checks。只要模拟器包已生成，它会在常规自动测试结束后创建额外的临时 iPhone 模拟器，优先选择运行时支持的紧凑机型，开启深色、辅助功能大字和增强对比度，导出首页、横片及竖片截图。脚本退出时只清理它创建的临时设备。会额外使用 macOS 计算时间。手边有 Mac 时，先运行 bash Scripts/test.sh，再运行 bash Scripts/display-check.sh。下载 simulator-results 后查看 layouts 目录和 display.log，确认文字清晰、按钮和字幕完整、无重叠。该检查不能替代真机 VoiceOver、音量和中断测试。
+手动触发 iOS simulator 时可选 display_checks。只要模拟器包已生成，它会在常规自动测试结束后创建额外的临时 iPhone 模拟器，优先选择运行时支持的紧凑机型，开启深色、辅助功能大字和增强对比度。用 test-without-building 重新运行首页和设置、原生横片与竖片三组用例，验证字幕和操作状态后提取截图。脚本退出时只清理它创建的临时设备。会额外使用 macOS 计算时间。手边有 Mac 时，先运行 bash Scripts/test.sh，再运行 bash Scripts/display-check.sh。下载 simulator-results 后查看 layouts 目录和 display.log，确认文字清晰、按钮和字幕完整、无重叠。该检查不能替代真机 VoiceOver、音量和中断测试。
+
+另一个独立选项 record_ui 只在手动触发时开启。Scripts/capture.py 在 GitHub 托管模拟器上监听竖片测试起止信号，用 simctl 录制从播放到字幕菜单、同步页面和播放调节的实际操作，不录文件选择器。只保留通过用例且不超过 32 MiB 的 MP4。普通推送不录制。Windows 下载 simulator-results 后可直接打开 portrait-session.mp4。
 
 ## Ad Hoc 私测
 

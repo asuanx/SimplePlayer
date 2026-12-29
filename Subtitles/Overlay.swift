@@ -193,7 +193,7 @@ struct NativeSurface: UIViewControllerRepresentable {
     let engine: NativeEngine
     let session: Session
 
-    @MainActor final class Coordinator: NSObject, AVPlayerViewControllerDelegate {
+    @MainActor final class Coordinator: NSObject, @MainActor AVPlayerViewControllerDelegate {
         let overlay = CaptionOverlay(frame: .zero)
         var boundsObservation: NSKeyValueObservation?
         var appliedFill: Bool?

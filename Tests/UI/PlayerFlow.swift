@@ -222,6 +222,22 @@ final class PlayerFlow: XCTestCase {
         XCTAssertTrue(later.waitForExistence(timeout: 6))
     }
 
+    @MainActor func testSubtitlePickerCancellation() {
+        let app = scene("Daybreak.mp4")
+        // Exercise two real menu actions. Never choose or copy a personal file.
+        app.buttons["captionsMenu"].tap()
+        XCTAssertTrue(app.buttons["更换字幕"].waitForExistence(timeout: 3))
+        app.buttons["更换字幕"].tap()
+        let cancel = app.buttons.matching(NSPredicate(format: "label IN %@",
+            ["取消", "关闭", "Cancel", "Close"])).firstMatch
+        XCTAssertTrue(cancel.waitForExistence(timeout: 10))
+        cancel.tap()
+        XCTAssertTrue(app.buttons["captionsMenu"].waitForExistence(timeout: 4))
+        let text = app.staticTexts["caption"]
+        XCTAssertTrue(text.waitForExistence(timeout: 5))
+        XCTAssertTrue(text.label.contains("天亮时"))
+    }
+
     @MainActor func testCaptionToggleAndRestore() {
         let app = scene("Daybreak.mp4")
         let menu = app.buttons["captionsMenu"]

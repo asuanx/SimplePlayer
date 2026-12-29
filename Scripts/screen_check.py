@@ -41,7 +41,9 @@ def measure(folder, stem):
         region = lights[end + 1:end + int(0.20 * height)]
         ink = [i for i, value in enumerate(region) if value > 0.028]
         assert ink and min(ink) >= 4 and max(ink) - min(ink) >= 18, f"Missing bilingual text below picture in {stem}"
-    elif stem in {"portrait", "fill"}:
+    elif stem == "compact-wide":
+        assert height > width and 0.24 < coverage < 0.5, f"Wrong small display scene in {stem}"
+    elif stem in {"portrait", "fill", "compact-portrait"}:
         assert height > width and coverage > 0.70, f"Incomplete portrait picture in {stem}"
     elif stem in {"native-fullscreen", "compat-clean"}:
         assert width > height and coverage > 0.92, f"Fullscreen canvas did not expand in {stem}"
@@ -51,5 +53,7 @@ if __name__ == "__main__":
     directory = Path(sys.argv[1])
     scenes = sys.argv[2:] or ["reference", "wide", "compat-controls", "portrait", "fill",
                               "native-fullscreen", "compat-clean"]
+    if not sys.argv[2:] and (directory / "display.log").exists():
+        scenes += ["compact-wide", "compact-portrait"]
     for name in scenes:
         measure(directory, name)

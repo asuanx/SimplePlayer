@@ -4,6 +4,7 @@ from pathlib import Path
 import re
 import shutil
 import sys
+from compact import EXPECTED
 
 run_id = sys.argv[1]
 assert run_id.isdigit()
@@ -48,8 +49,13 @@ if (folder / "display.log").is_file():
     lines = (folder / "display.log").read_text(encoding="utf8").splitlines()
     model = next((s for s in lines if s.startswith("Display test ")), None)
     if model:
-        (dest / "display.log").write_text(model + "\n", encoding="utf8", newline="\n")
-        for scene in ["compact-home", "compact-wide", "compact-portrait"]:
+        summary = [model] + [line for line in lines if line in {"dark", "accessibility-large", "enabled"}]
+        small = folder / "compact-tests.log"
+        if small.exists():
+            summary.extend(line for line in small.read_text(encoding="utf8", errors="replace").splitlines()
+                           if re.match(r"Test Case '.+' (passed|failed) \(", line) or line.startswith("** TEST "))
+        (dest / "display.log").write_text("\n".join(summary) + "\n", encoding="utf8", newline="\n")
+        for scene in ("compact-" + tag for tag in sorted(EXPECTED)):
             path = folder / "layouts" / (scene + ".png")
             if path.is_file():
                 assert path.read_bytes().startswith(b"\x89PNG")

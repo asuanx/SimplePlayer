@@ -9,6 +9,10 @@ on:
         description: "附加小屏深色、大字与高对比度模拟器检查"
         type: boolean
         default: false
+      record_ui:
+        description: "只录制竖片字幕与播放调节测试"
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -26,6 +30,8 @@ jobs:
         with:
           persist-credentials: false
       - run: bash Scripts/test.sh
+        env:
+          RECORD_PLAYER: ${{ inputs.record_ui && '1' || '0' }}
       - if: ${{ !cancelled() && inputs.display_checks }}
         run: bash Scripts/display-check.sh
       - if: always()
@@ -40,5 +46,6 @@ jobs:
             out/screenshots/*.png
             out/screenshots/*.txt
             out/layouts/*.png
+            out/portrait-session.mp4
           retention-days: 2
           if-no-files-found: warn

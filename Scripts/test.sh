@@ -19,12 +19,22 @@ export_screens() {
         xcrun simctl spawn "$device" log show --last 15m --style compact \
             --predicate 'subsystem == "local.simpleplayer.ui-tests"' > out/transport.log || true
     fi
+    if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+        xcrun simctl shutdown "$device" || true
+    fi
     if [[ -d "$report" ]]; then
         xcrun xcresulttool export attachments --path "$report" --output-path out/screenshots || echo "Attachments remain in xcresult"
     fi
 }
 trap export_screens EXIT
+relay_test_output() {
+    if [[ "${RECORD_PLAYER:-0}" == 1 ]]; then
+        python3 Scripts/capture.py "$device"
+    else
+        cat
+    fi
+}
 xcodebuild -project SimplePlayer.xcodeproj -scheme SimplePlayer -configuration Debug \
   -destination "platform=iOS Simulator,id=$device" -derivedDataPath .build/DerivedData \
   -parallel-testing-enabled NO -resultBundlePath "$report" \
-  CODE_SIGNING_ALLOWED=NO SWIFT_COMPILATION_MODE=wholemodule test | tee out/simulator.log
+  CODE_SIGNING_ALLOWED=NO SWIFT_COMPILATION_MODE=wholemodule test | relay_test_output | tee out/simulator.log
