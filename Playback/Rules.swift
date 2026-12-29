@@ -1,9 +1,10 @@
 import Foundation
 
 enum Failure: LocalizedError, Equatable {
-    case permission, cloud, corrupt, drm, format, noAudio, storage, invalidType
+    case permission, cloud, corrupt, drm, format, noAudio, storage, invalidType, audioSession
     var errorDescription: String? {
         switch self {
+        case .audioSession: return "无法启用音频。请结束通话或检查输出设备后重试。"
         case .permission: return "文件授权已失效或文件已移动。请重新选择文件。"
         case .cloud: return "请先在「文件」中由文件提供方下载，再重新选择文件。"
         case .corrupt: return "文件损坏或不完整，请重新下载或选择其他文件。"

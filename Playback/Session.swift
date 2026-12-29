@@ -38,7 +38,9 @@ import Observation
     private var seekDate = Date.distantPast
     private var entered = Date()
     private var previousIdle = false
-    private var audioSession = AVAudioSession.sharedInstance()
+    private let audioRoute = AudioRoute()
+    private var interrupted = false
+    private var resuming: Task<Void, Never>?
     private(set) var source: Entry?
 
     init(_ prefs: Preferences, _ library: Library) {
@@ -79,8 +81,8 @@ import Observation
                 self.source = record
                 self.position = PlaybackRules.resume(record.position, finished: record.finished)
                 self.duration = record.duration
-                try self.audioSession.setCategory(.playback, mode: .moviePlayback)
-                try self.audioSession.setActive(true)
+                try await self.audioRoute.activate()
+                guard self.generation == key, !Task.isCancelled else { return }
                 if !record.disabled { self.restoreSubtitle() }
                 if forceVLC { self.switchOrFail(.format); return }
                 let asset = AVURLAsset(url: opened.access.url)
@@ -138,6 +140,7 @@ import Observation
             timer?.invalidate()
             engine?.stop()
             engine = nil
+            audioRoute.deactivate()
             UIApplication.shared.isIdleTimerDisabled = previousIdle
             phase = .failed
             subtitleIssue = false
@@ -209,12 +212,35 @@ import Observation
             phase = .loading
             if engine is NativeEngine { seek(0) }
         }
-        try? audioSession.setActive(true)
-        engine.speed = Float(rate)
-        engine.play()
+        if interrupted {
+            resuming?.cancel()
+            let key = generation
+            resuming = Task { [weak self] in
+                guard let self, !Task.isCancelled else { return }
+                do {
+                    try await self.audioRoute.activate()
+                    guard self.generation == key, !Task.isCancelled else { return }
+                    self.interrupted = false
+                    engine.speed = Float(self.rate)
+                    engine.play()
+                } catch {
+                    guard self.generation == key, !Task.isCancelled else { return }
+                    self.issue = Failure.audioSession.localizedDescription
+                }
+            }
+        } else {
+            engine.speed = Float(rate)
+            engine.play()
+        }
+    }
+
+    func interruption() {
+        interrupted = true
+        pause()
     }
 
     func pause() {
+        resuming?.cancel()
         requestedPlay = false
         engine?.pause()
         if phase == .playing { phase = .paused }
@@ -281,7 +307,9 @@ import Observation
         if let originalBrightness { UIScreen.main.brightness = originalBrightness }
         originalBrightness = nil
         UIApplication.shared.isIdleTimerDisabled = previousIdle
-        try? audioSession.setActive(false, options: .notifyOthersOnDeactivation)
+        resuming?.cancel()
+        interrupted = false
+        audioRoute.deactivate()
         phase = .idle
         entry = nil
         timeline = nil

@@ -91,9 +91,9 @@ final class Integration: XCTestCase {
         XCTAssertGreaterThanOrEqual(player.position, 30000)
         player.pause()
         player.setOffset(-1000)
-        weak var previous: (any PlaybackEngine)? = player.engine
+        let released = { [weak engine = player.engine] in engine == nil }
         player.close()
-        XCTAssertNil(previous)
+        XCTAssertTrue(released())
         XCTAssertEqual(db.entries.first?.offset, -1000)
         XCTAssertNil(player.engine)
         XCTAssertEqual(player.phase, .idle)

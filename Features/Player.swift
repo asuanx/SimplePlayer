@@ -161,6 +161,7 @@ struct Player: View {
                 Label("亮度", systemImage: "sun.max").labelStyle(.iconOnly)
                 Slider(value: Binding(get: { session.brightness }, set: { session.changeBrightness($0) }))
                     .accessibilityLabel("屏幕亮度")
+                Label("系统音量", systemImage: "speaker.wave.2").labelStyle(.iconOnly)
                 Volume().frame(height: 44)
             }
             if session.prefs.gestures {
