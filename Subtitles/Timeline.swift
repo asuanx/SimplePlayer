@@ -1,0 +1,91 @@
+import Foundation
+
+struct Cue: Equatable {
+    let start: Int
+    let end: Int
+    let text: String
+    var bold = false
+    var italic = false
+    var underline = false
+}
+
+enum Reading: String, Codable, CaseIterable {
+    case originalFirst = "原文在上"
+    case translationFirst = "译文在上"
+    case chineseFirst = "中文在上"
+    case chinese = "只看中文"
+    case original = "只看原文"
+}
+
+enum LineOrder: String, Codable, CaseIterable {
+    case automatic = "自动判断"
+    case original = "首行是原文"
+    case translation = "首行是译文"
+}
+
+extension Cue {
+    func displayed(_ mode: Reading, order: LineOrder) -> String {
+        let lines = text.components(separatedBy: "\n")
+        guard lines.count == 2 else { return text }
+        let han = lines.map { $0.range(of: #"\p{Han}"#, options: .regularExpression) != nil }
+        let original: Int
+        switch order {
+        case .original: original = 0
+        case .translation: original = 1
+        case .automatic:
+            guard han[0] != han[1],
+                  lines[han[0] ? 1 : 0].range(of: #"\p{L}"#, options: .regularExpression) != nil,
+                  lines[han[0] ? 0 : 1].range(of: #"[a-zA-Zぁ-ヿ]"#, options: .regularExpression) == nil
+            else { return text }
+            original = han[0] ? 1 : 0
+        }
+        let translation = 1 - original
+        let chinese = han[0] != han[1] ? (han[0] ? 0 : 1) : translation
+        switch mode {
+        case .chinese: return lines[chinese]
+        case .original: return lines[original]
+        case .originalFirst: return [lines[original], lines[translation]].joined(separator: "\n")
+        case .translationFirst: return [lines[translation], lines[original]].joined(separator: "\n")
+        case .chineseFirst: return [lines[chinese], lines[1 - chinese]].joined(separator: "\n")
+        }
+    }
+}
+
+struct Timeline {
+    let cues: [Cue]
+    let limitedEffects: Bool
+    let skipped: Int
+    private let ends: [Int]
+    let boundaries: [Int]
+
+    init(_ input: [Cue], limited: Bool = false, skipped: Int = 0) {
+        let sorted = input.sorted { $0.start < $1.start }
+        cues = sorted
+        var latest = 0
+        ends = sorted.map { latest = max(latest, $0.end); return latest }
+        boundaries = Array(Set(sorted.flatMap { [$0.start, $0.end] })).sorted()
+        limitedEffects = limited
+        self.skipped = skipped
+    }
+
+    func active(at time: Int, offset: Int) -> [Cue] {
+        let t = time - offset
+        var lo = 0, hi = cues.count
+        while lo < hi {
+            let mid = (lo + hi) / 2
+            if cues[mid].start <= t { lo = mid + 1 } else { hi = mid }
+        }
+        var result: [Cue] = []
+        while lo > 0 && ends[lo - 1] > t {
+            lo -= 1
+            if cues[lo].end > t { result.append(cues[lo]) }
+        }
+        return result.reversed()
+    }
+}
+
+func timestamp(_ ms: Int, precise: Bool = false) -> String {
+    let t = max(0, ms)
+    let base = String(format: "%02d:%02d:%02d", t / 3600000, t / 60000 % 60, t / 1000 % 60)
+    return precise ? base + String(format: ".%03d", t % 1000) : base
+}

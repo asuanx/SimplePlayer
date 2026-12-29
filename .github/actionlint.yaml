@@ -1,0 +1,3 @@
+# Hosted label verified in actions/runner-images README. actionlint 1.7.12 predates this label.
+self-hosted-runner:
+  labels: [xcode-27]

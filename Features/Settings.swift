@@ -1,0 +1,215 @@
+import SwiftUI
+
+let speeds: [Double] = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2]
+func speedLabel(_ speed: Double) -> String { speed.formatted() + "×" }
+
+struct Settings: View {
+    let session: Session
+    @Bindable var privacy: Privacy
+    @Environment(\.dismiss) private var dismiss
+    @State private var clear = false
+    @State private var reset = false
+    @State private var folderPicker = false
+    @State private var message: String?
+
+    var body: some View {
+        @Bindable var prefs = session.prefs
+        NavigationStack {
+            Form {
+                Section("播放") {
+                    Picker("默认播放速度", selection: $prefs.rate) {
+                        ForEach(speeds, id: \.self) { Text(speedLabel($0)).tag($0) }
+                    }
+                    Toggle("增强手势", isOn: $prefs.gestures)
+                }
+                Section {
+                    NavigationLink("字幕样式") { StyleEditor(prefs: prefs, cue: nil, order: .automatic) }
+                    Button(prefs.folder == nil ? "授权字幕文件夹" : "更换字幕文件夹") { folderPicker = true }
+                    if let folder = prefs.folder {
+                        Text(folder.name)
+                        Button("停止自动匹配", role: .destructive) { prefs.folder = nil }
+                    }
+                } header: { Text("字幕") } footer: {
+                    Text("优先恢复手选字幕。仅在授权文件夹中查找同名或带语言后缀的字幕。")
+                }
+                Section {
+                    Toggle("保存播放记录", isOn: $prefs.history)
+                    Button("清空播放记录", role: .destructive) { clear = true }
+                        .disabled(session.library.entries.isEmpty)
+                        .confirmationDialog("清空记录和字幕关联？源文件与已复制的视频会保留。", isPresented: $clear, titleVisibility: .visible) {
+                            Button("清空记录", role: .destructive) { session.library.remove() }
+                        }
+                    Toggle("应用锁", isOn: Binding(get: { prefs.lock }, set: { value in
+                        privacy.verify { prefs.lock = value }
+                    })).disabled(privacy.working)
+                } header: { Text("隐私") } footer: {
+                    Text("关闭记录后停止保存和展示，已有记录可手动清空。应用锁使用设备认证，不加密「文件」中的原始视频。")
+                }
+                Section("关于") {
+                    LabeledContent("版本", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")
+                    NavigationLink("第三方许可") { Licenses() }
+                    Text("视频、字幕和观看记录仅在本机处理。云端文件由你选择的文件提供方下载。")
+                    Button("恢复默认设置", role: .destructive) { reset = true }
+                        .confirmationDialog("恢复播放和字幕默认值？记录和应用锁保持不变。", isPresented: $reset, titleVisibility: .visible) {
+                            Button("恢复默认", role: .destructive) {
+                                prefs.style = CaptionStyle()
+                                prefs.rate = 1
+                                prefs.gestures = true
+                                prefs.folder = nil
+                            }
+                        }
+                }
+            }
+            .navigationTitle("设置")
+            .toolbar { Button("完成") { dismiss() } }
+            .sheet(isPresented: $folderPicker) {
+                FilePicker(.folder) { url in
+                    Task {
+                        do { prefs.folder = try await background { try LocalFiles.folder(url) } }
+                        catch { message = Failure.permission.localizedDescription }
+                    }
+                }
+            }
+            .alert("未能完成操作", isPresented: Binding(get: { message != nil || privacy.warning != nil }, set: { if !$0 { privacy.warning = nil; message = nil } })) {
+                Button("好", role: .cancel) { privacy.warning = nil; message = nil }
+            } message: { Text(message ?? privacy.warning ?? "") }
+        }
+    }
+}
+
+struct Licenses: View {
+    @State private var text = ""
+    var body: some View {
+        ScrollView { Text(text).font(.footnote).textSelection(.enabled).padding() }
+            .navigationTitle("第三方许可")
+            .task {
+                text = (try? await background {
+                    try ["Notices","OFL","LGPL"].map { name in
+                        guard let url = Bundle.main.url(forResource: name, withExtension: "txt") else { throw Failure.storage }
+                        return try String(contentsOf: url, encoding: .utf8)
+                    }.joined(separator: "\n\n")
+                }) ?? "未能读取随包许可，请重新安装。"
+            }
+    }
+}
+
+struct EncodingSheet: View {
+    let session: Session
+    let item: ImportedText
+    var body: some View {
+        NavigationStack {
+            List {
+                Section("请选择文字显示正确的一项") {
+                    ForEach(item.choices, id: \.charset) { choice in
+                        Button {
+                            session.accept(item, choice)
+                        } label: {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text(choice.charset.rawValue).font(.headline)
+                                Text(choice.timeline.cues.prefix(4).map(\.text).joined(separator: "\n"))
+                                    .foregroundStyle(.primary).lineLimit(10)
+                            }.frame(minHeight: 44)
+                        }
+                    }
+                }
+            }.navigationTitle("字幕编码")
+                .toolbar { Button("取消") { session.pending = nil } }
+        }
+    }
+}
+
+struct CaptionSettings: View {
+    let session: Session
+    @Environment(\.dismiss) private var dismiss
+    @State private var input = ""
+    @State private var invalid = false
+    var body: some View {
+        NavigationStack {
+            Form {
+                if let cue = session.timeline?.cues.first {
+                    Section("首条预览") {
+                        CaptionPreview(cues: [cue], style: session.prefs.style, order: session.entry?.order ?? .automatic)
+                            .frame(height: 170).listRowInsets(EdgeInsets())
+                        CaptionInfo(session: session)
+                        if let encoding = session.entry?.charset { LabeledContent("编码", value: encoding.rawValue) }
+                    }
+                }
+                Section {
+                    Stepper("偏移 \(session.offset) 毫秒", value: Binding(get: { session.offset }, set: session.setOffset),
+                            in: -86400000...86400000, step: 100)
+                    TextField("输入偏移毫秒，可带正负号", text: $input).keyboardType(.numbersAndPunctuation)
+                        .onSubmit { apply() }
+                    HStack {
+                        Button("应用偏移") { apply() }.frame(minHeight: 44)
+                        Spacer()
+                        Button("归零") { session.setOffset(0); input = "0" }.frame(minHeight: 44)
+                    }.buttonStyle(.borderless)
+                } header: { Text("同步") } footer: { Text("正数让字幕延后。输入 +1000，29 秒的对白在 30 秒显示。") }
+                Section {
+                    Picker("双语行序", selection: Binding(get: { session.entry?.order ?? .automatic }, set: session.setOrder)) {
+                        ForEach(LineOrder.allCases, id: \.self) { Text(LocalizedStringKey($0.rawValue)).tag($0) }
+                    }
+                    NavigationLink("字幕样式") {
+                        StyleEditor(prefs: session.prefs, cue: session.timeline?.cues.first, order: session.entry?.order ?? .automatic)
+                    }
+                }
+            }
+            .navigationTitle("同步和样式")
+            .toolbar { Button("完成") { dismiss() } }
+            .onAppear { input = String(session.offset) }
+            .onChange(of: session.offset) { _, value in input = String(value) }
+            .alert("请输入一天以内的整数毫秒值", isPresented: $invalid) {
+                Button("重新输入") { input = String(session.offset) }
+            }
+        }
+    }
+    private func apply() {
+        guard let n = Int(input.trimmingCharacters(in: .whitespaces)), (-86400000...86400000).contains(n) else {
+            invalid = true
+            return
+        }
+        session.setOffset(n)
+    }
+}
+
+struct StyleEditor: View {
+    @Bindable var prefs: Preferences
+    let cue: Cue?
+    let order: LineOrder
+    @State private var reset = false
+
+    private func color(_ binding: Binding<[Double]>) -> Binding<Color> {
+        Binding(get: { Color(uiColor: UIColor(rgb: binding.wrappedValue)) }, set: { new in
+            var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+            if UIColor(new).getRed(&r, green: &g, blue: &b, alpha: &a) {
+                binding.wrappedValue = [Double(r),Double(g),Double(b)]
+            }
+        })
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            CaptionPreview(cues: [cue ?? Cue(start: 0, end: 1, text: "Subtitle preview\n字幕样式预览")],
+                           style: prefs.style, order: order)
+                .frame(minHeight: 90, idealHeight: 150, maxHeight: 180)
+            Form {
+                Section(cue == nil ? "排版示例" : "首条字幕") {
+                    Picker("显示方式", selection: $prefs.style.mode) {
+                        ForEach(Reading.allCases, id: \.self) { Text(LocalizedStringKey($0.rawValue)).tag($0) }
+                    }
+                    Stepper("字号 \(Int(prefs.style.size))", value: $prefs.style.size, in: 12...54, step: 1)
+                    ColorPicker("文字颜色", selection: color($prefs.style.foreground), supportsOpacity: false)
+                    ColorPicker("描边颜色", selection: color($prefs.style.outline), supportsOpacity: false)
+                    Stepper("描边 \(prefs.style.stroke.formatted())", value: $prefs.style.stroke, in: 0...5, step: 0.2)
+                    Stepper("行距 \(Int(prefs.style.spacing))", value: $prefs.style.spacing, in: 0...24, step: 1)
+                }
+                Section("背景不透明度") { Slider(value: $prefs.style.opacity).accessibilityLabel("背景不透明度") }
+                Section("垂直位置 · 从下到上") { Slider(value: $prefs.style.elevation).accessibilityLabel("字幕位置") }
+                Button("恢复字幕默认值", role: .destructive) { reset = true }
+                    .confirmationDialog("恢复字幕默认值？", isPresented: $reset, titleVisibility: .visible) {
+                        Button("恢复默认", role: .destructive) { prefs.style = CaptionStyle() }
+                    }
+            }
+        }.navigationTitle("字幕样式").navigationBarTitleDisplayMode(.inline)
+    }
+}

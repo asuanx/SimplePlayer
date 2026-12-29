@@ -1,0 +1,40 @@
+import Foundation
+
+enum Failure: LocalizedError, Equatable {
+    case permission, cloud, corrupt, drm, format, noAudio, storage, invalidType
+    var errorDescription: String? {
+        switch self {
+        case .permission: return "文件授权已失效或文件已移动。请重新选择文件。"
+        case .cloud: return "请先在「文件」中由文件提供方下载，再重新选择文件。"
+        case .corrupt: return "文件损坏或不完整，请重新下载或选择其他文件。"
+        case .drm: return "视频受 DRM 保护，请在已授权的应用中播放。"
+        case .format: return "不支持此容器或编码。请尝试 H.264 / AAC 视频。"
+        case .noAudio: return "没有可播放的音轨。可继续观看画面或更换视频。"
+        case .storage: return "保存失败，请检查剩余空间后重试。"
+        case .invalidType: return "文件类型或内容不符，请重新选择文件。"
+        }
+    }
+}
+
+struct PlaybackRules {
+    static func seek(_ requested: Int, duration: Int) -> Int {
+        max(0, duration > 0 ? min(duration, requested) : requested)
+    }
+    static func resume(_ progress: Int, finished: Bool) -> Int { finished ? 0 : max(0, progress) }
+    static func canSwitch(_ failure: Failure, used: Bool) -> Bool { failure == .format && !used }
+    static func key(_ url: URL) -> String { url.standardizedFileURL.path }
+    static let subtitleTypes = ["srt", "ass", "ssa", "vtt"]
+    static func match(_ files: [URL], video: URL) -> URL? {
+        let base = video.deletingPathExtension().lastPathComponent.lowercased()
+        let ranked = files.compactMap { url -> (Int, URL)? in
+            guard subtitleTypes.contains(url.pathExtension.lowercased()) else { return nil }
+            let name = url.deletingPathExtension().lastPathComponent.lowercased()
+            if name == base { return (0, url) }
+            guard name.hasPrefix(base + ".") else { return nil }
+            let language = String(name.dropFirst(base.count + 1))
+            guard language.range(of: #"^[a-z]{2,3}([_-][a-z]{2,4})?$|^(简体|繁体|中文|双语)$"#, options: .regularExpression) != nil else { return nil }
+            return (1, url)
+        }
+        return ranked.sorted { $0.0 == $1.0 ? $0.1.path < $1.1.path : $0.0 < $1.0 }.first?.1
+    }
+}

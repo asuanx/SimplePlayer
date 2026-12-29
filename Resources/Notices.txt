@@ -1,0 +1,10 @@
+Noto Sans CJK SC Regular © 2014-2021 Adobe (http://www.adobe.com/).
+SIL Open Font License 1.1 (OFL.txt)
+https://github.com/notofonts/noto-cjk/tree/Sans2.004
+
+MobileVLCKit 3.7.5 (a213fd11 / 6de05adc)
+Copyright (C) VideoLAN, VLC authors and contributors
+GNU LGPL 2.1 or later (LGPL.txt)
+https://code.videolan.org/videolan/VLCKit
+https://code.videolan.org/videolan/vlc
+允许按许可修改、替换、重新链接库以及为调试这些修改进行逆向工程。分发者应同时提供对应源码和可重链接材料。

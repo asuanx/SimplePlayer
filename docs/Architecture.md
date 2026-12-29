@@ -1,0 +1,8 @@
+# 架构与依赖
+
+- iPhone iOS 17+，SwiftUI、Observation、SwiftData。XcodeGen 2.49.1 生成共享 Scheme，xcode-27 ARM 镜像选 Xcode 27.2 / iOS 27.2（清单中 27.3 路径标 RC，先锁稳定条目，首次云跑核验）。Swift 5 模式便于 Objective-C 框架互操作。
+- 会话状态 idle → loading → ready/playing/paused → ended 或 failed。以视频代次、字幕请求代次、任务取消隔离异步工作。AVURLAsset 实际探测，AVPlayerItem 运行失败仅格式可恢复时转 MobileVLCKit 一次，携带目标播放状态、毫秒位置、速率与偏移。授权、DRM、损坏不转。会话离开撤销观察、停止并释放作用域。
+- 字幕解码按 BOM、严格 UTF-8、UTF-16 与中日韩候选。纯文本解析、按起始排序、前缀最大结束索引，二分后反查重叠。查询时刻为媒体毫秒减偏移，左闭右开。媒体采样与边界重算，暂停或跳转不累加墙钟。UI 只接收可见对白。系统中文字体优先，Core Text 校验并回退 NotoSansCJKsc-Regular。
+- 本地 URL 用安全作用域和最小书签，权限随访问释放。协调读取仅取视频头或分块复制；本地副本保存相对路径并排除备份。文件标识区分目录，重选沿用失效记录。SwiftData 本地保存视频引用、时长、进度、日期、完播、字幕关联、手动关闭、偏移和编码；UserDefaults 保存偏好和显式授权文件夹。无 CloudKit、业务联网及分析。
+- 依赖来源、版本和 SHA-256 见 Dependencies.lock.json。优先系统框架。VideoLAN 3.7.5 官方发布为 tar.xz 内的动态 XCFramework，SPM 远程 binaryTarget 要求 zip，直接校验解包，避免引入第三方重打包。已查真机 arm64、模拟器 arm64/x86_64，最低 iOS 9。Noto CJK Sans2.004 的 SC OTF 随包带 OFL 与版权。XcodeGen 仅构建使用。
+- MobileVLCKit 随包保留 COPYING 和版权。分发前对照 LGPL 2.1、所含编解码器及各组件许可，向接收者一并提供准确对应的库源码、补丁、构建脚本和必要的可重链接对象或本应用完整源码、工程、替换动态库及自行签名说明，允许为调试修改库而逆向工程。仅指向上游首页不足以履约。保留用户替换库的权利，检查签名、平台条款和专利适用性，未核清前不分发。字体原样附许可，不单卖，修改遵守保留名称条款。

@@ -1,0 +1,69 @@
+name: SimplePlayer
+options:
+  developmentLanguage: zh-Hans
+  deploymentTarget:
+    iOS: "17.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    TARGETED_DEVICE_FAMILY: "1"
+    SUPPORTS_MACCATALYST: NO
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: 1
+    GENERATE_INFOPLIST_FILE: YES
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+targets:
+  SimplePlayer:
+    type: application
+    platform: iOS
+    sources:
+      - App
+      - Features
+      - Playback
+      - Subtitles
+      - Storage
+      - Resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: local.simpleplayer.iphone
+        INFOPLIST_FILE: App/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        SWIFT_EMIT_LOC_STRINGS: YES
+    dependencies:
+      - framework: Vendor/MobileVLCKit-binary/MobileVLCKit.xcframework
+        embed: true
+        codeSign: true
+  SimplePlayerTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [Tests/Core, Tests/Apple]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: local.simpleplayer.tests
+    dependencies:
+      - target: SimplePlayer
+  SimplePlayerUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [Tests/UI]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: local.simpleplayer.uitests
+        TEST_TARGET_NAME: SimplePlayer
+    dependencies:
+      - target: SimplePlayer
+schemes:
+  SimplePlayer:
+    build:
+      targets:
+        SimplePlayer: all
+        SimplePlayerTests: [test]
+        SimplePlayerUITests: [test]
+    test:
+      targets:
+        - SimplePlayerTests
+        - SimplePlayerUITests
+    archive:
+      config: Release

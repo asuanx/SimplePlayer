@@ -1,0 +1,20 @@
+{
+  "vlc": {
+    "version": "3.7.5",
+    "url": "https://download.videolan.org/pub/cocoapods/prod/MobileVLCKit-3.7.5-a213fd11-6de05adc.tar.xz",
+    "sha256": "a76f7a6cfcde4209b56f943e6e18400659d8a7a93ff482f8b1d059468d11e6be",
+    "license": "LGPL-2.1-or-later"
+  },
+  "xcodegen": {
+    "version": "2.49.1",
+    "url": "https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip",
+    "sha256": "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b",
+    "license": "MIT"
+  },
+  "font": {
+    "version": "Sans2.004",
+    "url": "https://raw.githubusercontent.com/notofonts/noto-cjk/523d033d6cb47f4a80c58a35753646f5c3608a78/Sans/OTF/SimplifiedChinese/NotoSansCJKsc-Regular.otf",
+    "sha256": "2c76254f6fc379fddfce0a7e84fb5385bb135d3e399294f6eeb6680d0365b74b",
+    "license": "OFL-1.1"
+  }
+}
