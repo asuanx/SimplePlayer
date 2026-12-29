@@ -37,6 +37,37 @@ struct FilePicker: UIViewControllerRepresentable {
     func updateUIViewController(_ controller: UIDocumentPickerViewController, context: Context) {}
 }
 
+private struct Copies: View {
+    let open: (URL) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var files: [URL]?
+    @State private var failed = false
+    var body: some View {
+        NavigationStack {
+            Group {
+                if let files {
+                    if files.isEmpty {
+                        ContentUnavailableView("没有本机副本", systemImage: "folder")
+                    } else {
+                        List(files, id: \.self) { file in
+                            Button(String(file.lastPathComponent.dropFirst(37))) { open(file) }
+                                .frame(minHeight: 44)
+                        }
+                    }
+                } else if failed {
+                    ContentUnavailableView("无法读取副本，请检查存储空间", systemImage: "exclamationmark.triangle")
+                } else { ProgressView() }
+            }
+            .navigationTitle("本机副本")
+            .toolbar { Button("完成") { dismiss() } }
+            .task {
+                do { files = try await background { try LocalFiles.localCopies() } }
+                catch { failed = true }
+            }
+        }
+    }
+}
+
 struct Home: View {
     let session: Session
     let privacy: Privacy
@@ -44,6 +75,7 @@ struct Home: View {
     @State private var picker: Pick?
     @State private var settings = false
     @State private var confirm = false
+    @State private var copies = false
 
     private var entries: [Entry] { session.prefs.history ? session.library.entries : [] }
 
@@ -74,6 +106,7 @@ struct Home: View {
                         Button("选择视频") { picker = .video }
                         Button("显示所有文件") { picker = .allVideo }
                         Button("复制到应用") { confirm = true }
+                        Button("查看本机副本") { copies = true }
                     } label: { Label("打开视频", systemImage: "folder.badge.plus") }
                     Button { settings = true } label: { Label("设置", systemImage: "gearshape") }
                         .accessibilityIdentifier("settings")
@@ -85,6 +118,13 @@ struct Home: View {
             .sheet(item: $picker) { kind in
                 FilePicker(kind) { url in
                     session.open(url, copy: kind == .copy)
+                    showing = true
+                }
+            }
+            .sheet(isPresented: $copies) {
+                Copies { file in
+                    copies = false
+                    session.open(file)
                     showing = true
                 }
             }

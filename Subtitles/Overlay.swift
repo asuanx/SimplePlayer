@@ -52,7 +52,7 @@ final class CaptionOverlay: UIView {
         paragraph.alignment = .center
         paragraph.lineSpacing = CGFloat(style.spacing)
         paragraph.lineBreakMode = .byWordWrapping
-        let size = UIFontMetrics.default.scaledValue(for: CGFloat(style.size), maximum: 68)
+        let size = min(CGFloat(68), UIFontMetrics.default.scaledValue(for: CGFloat(style.size)))
         let fallbackFont = UIFont(name: Self.fallback, size: size)
         for cue in values {
             let text = cue.displayed(style.mode, order: order)
@@ -66,7 +66,7 @@ final class CaptionOverlay: UIView {
             ]
             if let fallbackFont {
                 let descriptor = base.fontDescriptor.addingAttributes([
-                    .cascadeList: [UIFontDescriptor(name: "PingFangSC-Regular", size: size), fallbackFont.fontDescriptor]
+                    UIFontDescriptor.AttributeName.cascadeList: [UIFontDescriptor(name: "PingFangSC-Regular", size: size), fallbackFont.fontDescriptor]
                 ])
                 attrs[.font] = UIFont(descriptor: descriptor, size: size)
             }

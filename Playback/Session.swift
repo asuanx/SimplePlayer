@@ -122,7 +122,10 @@ import Observation
         }
         timer = clock
         RunLoop.main.add(clock, forMode: .common)
-        if next is CompatibleEngine && requestedPlay { next.play() }
+        if next is CompatibleEngine {
+            if requestedPlay { next.play() }
+            else { phase = .paused }
+        }
     }
 
     private func switchOrFail(_ failure: Failure) {
@@ -137,6 +140,7 @@ import Observation
             engine = nil
             UIApplication.shared.isIdleTimerDisabled = previousIdle
             phase = .failed
+            subtitleIssue = false
             issue = failure.localizedDescription
         }
     }
@@ -166,7 +170,7 @@ import Observation
             startPosition = nil
             engine.speed = Float(rate)
             if resume > 0 { seek(resume) }
-            if requestedPlay { engine.play() } else { engine.pause() }
+            if requestedPlay { if !engine.playing { engine.play() } } else { engine.pause() }
         }
         let now = Date()
         if now.timeIntervalSince(lastTracks) > 1 {
@@ -325,6 +329,7 @@ import Observation
                 else { self.pending = result }
             } catch {
                 guard let self, self.textGeneration == key, !Task.isCancelled else { return }
+                guard self.phase != .failed else { return }
                 self.subtitleIssue = true
                 self.issue = (error as? LocalizedError)?.errorDescription ?? Failure.permission.localizedDescription
             }

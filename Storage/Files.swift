@@ -63,6 +63,13 @@ struct ImportedText {
 enum LocalFiles {
     static var copies: URL { URL.applicationSupportDirectory.appending(path: "Media", directoryHint: .isDirectory) }
 
+    static func localCopies() throws -> [URL] {
+        guard FileManager.default.fileExists(atPath: copies.path) else { return [] }
+        return try FileManager.default.contentsOfDirectory(at: copies, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)
+            .filter { UUID(uuidString: String($0.lastPathComponent.prefix(36))) != nil }
+            .sorted { String($0.lastPathComponent.dropFirst(37)).localizedStandardCompare(String($1.lastPathComponent.dropFirst(37))) == .orderedAscending }
+    }
+
     static func video(_ url: URL, copy: Bool) throws -> OpenVideo {
         let access = Access(url)
         return try access.read { file in
@@ -80,7 +87,9 @@ enum LocalFiles {
             guard known else { throw Failure.corrupt }
             if !copy {
                 let local = url.deletingLastPathComponent().standardizedFileURL == copies.standardizedFileURL
-                return OpenVideo(access: access, ref: try FileRef.make(url, copied: local))
+                var ref = try FileRef.make(url, copied: local)
+                if local { ref.name = String(url.lastPathComponent.dropFirst(37)) }
+                return OpenVideo(access: access, ref: ref)
             }
             var folder = copies
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

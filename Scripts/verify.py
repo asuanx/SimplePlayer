@@ -1,0 +1,81 @@
+"""Offline checks of repository inputs, plus no-network OTA and signing validation."""
+import datetime as dt
+import hashlib
+import json
+import os
+from pathlib import Path
+import plistlib
+import re
+import struct
+import subprocess
+import sys
+import tempfile
+import zipfile
+from install import generate
+
+root = Path(__file__).resolve().parents[1]
+os.chdir(root)
+assert Path("SimplePlayer.md").read_bytes() == Path("docs/Requirements.md").read_bytes()
+for doc in ["AGENTS.md", "docs/Acceptance.md", "docs/Build.md", "docs/Design.md", "docs/Architecture.md"]:
+    assert Path(doc).stat().st_size > 500
+info = plistlib.loads(Path("App/Info.plist").read_bytes())
+assert len(info["UTImportedTypeDeclarations"]) == 6
+assert info["NSFaceIDUsageDescription"] and len(info["UISupportedInterfaceOrientations"]) == 3
+assert not plistlib.loads(Path("Resources/PrivacyInfo.xcprivacy").read_bytes())["NSPrivacyTracking"]
+png = Path("Resources/Assets.xcassets/AppIcon.appiconset/Icon.png").read_bytes()
+assert struct.unpack(">IIBB", png[16:26]) == (1024,1024,8,2)
+lock = json.loads(Path("Dependencies.lock.json").read_text())
+for key, path in [("font", "Resources/" + info["UIAppFonts"][0]), ("vlc", ".local/vlc.tar.xz"), ("xcodegen", ".local/xcodegen.zip")]:
+    if key == "font" or Path(path).exists():
+        assert hashlib.sha256(Path(path).read_bytes()).hexdigest() == lock[key]["sha256"]
+        print(key, lock[key]["version"], "SHA256 OK")
+assert "LESSER GENERAL PUBLIC LICENSE" in Path("Resources/LGPL.txt").read_text()
+assert "OPEN FONT LICENSE" in Path("Resources/OFL.txt").read_text()
+if Path(".local/tools").exists():
+    sys.path.insert(0, str(root / ".local/tools"))
+try:
+    from fontTools.ttLib import TTFont
+except ImportError:
+    print("fontTools not installed, skipping local cmap scan")
+else:
+    font = TTFont("Resources/" + info["UIAppFonts"][0])
+    assert font["name"].getDebugName(6) == "NotoSansCJKsc-Regular"
+    assert all(ord(c) in font.getBestCmap() for c in "中文字幕测试你忘了今天是什么日子吗？")
+    print("Font cmap and PostScript name OK:", len(font.getBestCmap()))
+archive = Path("Tests/Synthetic.zip")
+assert hashlib.sha256(archive.read_bytes()).hexdigest() == Path("Tests/Synthetic.sha256").read_text().split()[0]
+with zipfile.ZipFile(archive) as fixtures:
+    assert set(fixtures.namelist()) == {"av.mp4","av.mkv","legacy.avi","hevc.mov","captions.srt","broken.mp4"}
+    fixtures.extractall("Tests/Generated")
+for base in ["App","Storage","Subtitles","Playback","Features"]:
+    for file in Path(base).glob("*.swift"):
+        code = file.read_text(encoding="utf8")
+        assert not re.search(r"\b(URLSession|WKWebView|NSLog|print|AVSystemController)\b", code), file
+        assert not re.search(r"Button\([^)]*\)\s*\{\s*\}", code), file
+with tempfile.TemporaryDirectory() as temp:
+    folder = Path(temp)
+    sample = folder / "fixture.ipa"
+    with zipfile.ZipFile(sample,"w") as z:
+        z.writestr("Payload/Test.app/Info.plist", plistlib.dumps(dict(CFBundleIdentifier="local.check",CFBundleVersion="12")))
+        z.writestr("Payload/Test.app/embedded.mobileprovision", b"test")
+    ipa = "https://example.invalid/test.ipa?a=1&b=2"
+    generate(sample, ipa, "https://example.invalid/p.plist?a=b&c=d", folder)
+    entry = plistlib.loads((folder / "manifest.plist").read_bytes())["items"][0]
+    assert entry["metadata"]["bundle-version"] == "12" and entry["assets"][0]["url"] == ipa
+    assert "%26c%3Dd" in (folder / "index.html").read_text(encoding="utf8")
+    try:
+        generate(sample, "http://example.invalid", "https://example.invalid", folder)
+        raise AssertionError("HTTP was accepted")
+    except ValueError:
+        pass
+    env = dict(os.environ, TEAM_ID="TEST", BUNDLE_ID="local.check")
+    profile = dict(UUID="12345678-0000-0000-0000-000000000000", TeamIdentifier=["TEST"],
+                   ApplicationIdentifierPrefix=["PREFIX"], Platform=["iOS"], ProvisionedDevices=["device"],
+                   Entitlements={"application-identifier":"PREFIX.local.check"},
+                   ExpirationDate=dt.datetime(2099,1,1))
+    for ok, patch in [(True, {}), (False, {"ProvisionedDevices":[]}), (False, {"ExpirationDate":dt.datetime(2000,1,1)}),
+                      (False, {"TeamIdentifier":["wrong"]}), (False, {"Entitlements":{"application-identifier":"PREFIX.other"}})]:
+        (folder / "profile.plist").write_bytes(plistlib.dumps(dict(profile,**patch)))
+        test = subprocess.run([sys.executable, "Scripts/profile.py", temp], env=env, capture_output=True)
+        assert (test.returncode == 0) == ok
+print("Resources, license files, synthetic archive, static checks, OTA escaping and profile validation OK")
