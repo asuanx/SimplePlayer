@@ -26,6 +26,7 @@ targets:
       - Resources
     settings:
       base:
+        TARGETED_DEVICE_FAMILY: "1"
         PRODUCT_BUNDLE_IDENTIFIER: local.simpleplayer.iphone
         INFOPLIST_FILE: App/Info.plist
         GENERATE_INFOPLIST_FILE: NO

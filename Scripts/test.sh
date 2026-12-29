@@ -7,13 +7,7 @@ shasum -a 256 -c Tests/Synthetic.sha256
 mkdir -p Vendor/Generated out
 unzip -oq Tests/Synthetic.zip -d Vendor/Generated
 SIM_TESTS=1 bash Scripts/generate.sh
-device="$(xcrun simctl list devices available -j | python3 -c '
-import sys,json
-groups=json.load(sys.stdin)["devices"]
-available=[d for runtime in sorted(groups,reverse=True) if "iOS" in runtime for d in groups[runtime] if d["name"].startswith("iPhone")]
-if not available: raise SystemExit("No iPhone runtime")
-preferred=next((d for d in available if d['name'] in ['iPhone 17 Pro','iPhone 16 Pro','iPhone 17']),available[0])
-print(preferred['udid'])')"
+device="$(xcrun simctl list devices available -j | python3 Scripts/simulator.py)"
 xcrun simctl bootstatus "$device" -b > out/boot.log &
 boot_pid=$!
 report="out/Tests-$(date +%s).xcresult"

@@ -12,6 +12,8 @@ import sys
 import tempfile
 import zipfile
 from install import generate
+from simulator import select
+assert select({"iOS-27": [{"name":"iPhone Duo","udid":"a"},{"name":"iPhone 17 Pro","udid":"b"}]}) == "b"
 
 root = Path(__file__).resolve().parents[1]
 os.chdir(root)
