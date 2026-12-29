@@ -1,4 +1,4 @@
-"""Save a concise, non-personal subset of a private synthetic simulator run."""
+"""Export only named synthetic UI captures and the test/build summary."""
 import json
 from pathlib import Path
 import re
@@ -22,17 +22,36 @@ for log in ["simulator.log", "device-build.log"]:
             report.append(clean)
 (dest / "xcode.log").write_text("\n".join(report) + "\n", encoding="utf8", newline="\n")
 print("\n".join(report))
-index = json.loads((folder / "screenshots/manifest.json").read_text())
+index = json.loads((folder / "screenshots/manifest.json").read_text(encoding="utf-8"))
+scenes = {"home", "history", "settings", "wide", "portrait", "native-controls", "native-landscape",
+          "native-fullscreen", "native-full-controls", "compat-revealed",
+          "caption-menu", "caption-settings", "adjustments", "compat-controls", "compat-fullscreen", "compat-clean"}
 for group in index:
     for entry in group["attachments"]:
         if entry["isAssociatedWithFailure"]:
             continue
         name = entry["suggestedHumanReadableName"]
         tag = re.search(r"\.(avi|mkv|mp4|mov)-(intro|29)(\.png)?$", name)
-        if not tag:
+        scene = re.search(r"\.([a-z-]+)(?:\.png)?$", name)
+        if tag:
+            stem = "-".join(tag.groups()[:2])
+        elif scene and scene[1] in scenes:
+            stem = scene[1]
+        else:
             continue
         file = folder / "screenshots" / Path(entry["exportedFileName"]).name
         assert file.read_bytes().startswith(b"\x89PNG")
-        out = dest / ("-".join(tag.groups()[:2]) + ".png")
+        out = dest / (stem + ".png")
         shutil.copyfile(file, out)
         print(entry["deviceName"], out)
+if (folder / "display.log").is_file():
+    lines = (folder / "display.log").read_text(encoding="utf8").splitlines()
+    model = next((s for s in lines if s.startswith("Display test ")), None)
+    if model:
+        (dest / "display.log").write_text(model + "\n", encoding="utf8", newline="\n")
+        for scene in ["compact-home", "compact-wide", "compact-portrait"]:
+            path = folder / "layouts" / (scene + ".png")
+            if path.is_file():
+                assert path.read_bytes().startswith(b"\x89PNG")
+                shutil.copyfile(path, dest / path.name)
+                print(model, path.name)

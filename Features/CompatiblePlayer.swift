@@ -12,7 +12,7 @@ struct CompatiblePlayer: View {
     @State private var visible = true
     @State private var dragging = false
     @State private var activity = 0
-    @State private var brightnessStart: Double?
+    @State private var adjusting = false
 
     private var keepsControls: Bool { voiceOver || switchControl || dragging || !session.playing }
     private var showsControls: Bool { visible || keepsControls }
@@ -20,17 +20,14 @@ struct CompatiblePlayer: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let width = geometry.size.width
-            let compact = width > geometry.size.height
+            let compact = geometry.size.width > geometry.size.height
             ZStack {
-                CompatibleSurface(engine: engine, session: session, controls: showsControls ? 66 : 14)
+                CompatibleSurface(engine: engine, session: session, controls: showsControls ? 66 : 14,
+                                  tapped: toggleControls, activity: touch, adjusting: { adjusting = $0 },
+                                  leaveFullscreen: { expanded = false; touch() }, expanded: expanded)
                     .ignoresSafeArea(.container, edges: expanded ? .all : [])
-                    .contentShape(Rectangle())
-                    .gesture(taps(width: width))
-                    .simultaneousGesture(brightness(width: width),
-                                         including: session.prefs.gestures ? .all : .none)
                 if showsControls && session.phase != .loading {
-                    if brightnessStart == nil {
+                    if !adjusting {
                         transport
                             .offset(y: compact ? -28 : 0)
                             .transition(.opacity)
@@ -39,7 +36,7 @@ struct CompatiblePlayer: View {
                         .frame(maxHeight: .infinity, alignment: .bottom)
                         .transition(.opacity)
                 }
-                if brightnessStart != nil {
+                if adjusting {
                     Label("\(Int((session.brightness * 100).rounded()))%", systemImage: "sun.max.fill")
                         .font(.headline.monospacedDigit())
                         .padding(.horizontal, 16).padding(.vertical, 10)
@@ -100,32 +97,6 @@ struct CompatiblePlayer: View {
     private func toggleControls() {
         if showsControls && !keepsControls { visible = false }
         else { touch() }
-    }
-
-    private func taps(width: CGFloat) -> some Gesture {
-        SpatialTapGesture(count: 2).exclusively(before: SpatialTapGesture())
-            .onEnded { result in
-                switch result {
-                case .first(let event):
-                    guard session.prefs.gestures else { toggleControls(); return }
-                    session.seek(session.position + (event.location.x < width / 2 ? -10000 : 10000))
-                    touch()
-                case .second:
-                    toggleControls()
-                }
-            }
-    }
-
-    private func brightness(width: CGFloat) -> some Gesture {
-        DragGesture(minimumDistance: 14)
-            .onChanged { value in
-                guard session.prefs.gestures, value.startLocation.x > 30,
-                      value.startLocation.x < width / 2,
-                      abs(value.translation.height) > abs(value.translation.width) else { return }
-                if brightnessStart == nil { brightnessStart = session.brightness }
-                session.changeBrightness((brightnessStart ?? 0) - Double(value.translation.height) / 240)
-            }
-            .onEnded { _ in brightnessStart = nil }
     }
 }
 

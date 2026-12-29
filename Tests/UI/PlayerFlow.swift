@@ -4,6 +4,7 @@ final class PlayerFlow: XCTestCase {
     override func setUp() { continueAfterFailure = false }
 
     @MainActor func launch(_ name: String? = nil, force: Bool = false) -> XCUIApplication {
+        XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         app.launchEnvironment["SYNTHETIC_VIDEO"] = name
@@ -70,6 +71,23 @@ final class PlayerFlow: XCTestCase {
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.27, dy: 0.44)).tap()
     }
 
+    @MainActor func testReturnToLibrary() {
+        let app = scene("First Light.mp4")
+        app.navigationBars.firstMatch.buttons.firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["播放器"].waitForExistence(timeout: 6))
+        let history = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "First Light.mp4")).firstMatch
+        XCTAssertTrue(history.waitForExistence(timeout: 5))
+        capture("ui.history")
+        history.tap()
+        XCTAssertTrue(app.staticTexts["caption"].waitForExistence(timeout: 12))
+        app.navigationBars.firstMatch.buttons.firstMatch.tap()
+        XCTAssertTrue(history.waitForExistence(timeout: 5))
+        history.swipeLeft()
+        XCTAssertTrue(app.buttons["移除"].waitForExistence(timeout: 3))
+        app.buttons["移除"].tap()
+        XCTAssertTrue(app.buttons["chooseVideo"].waitForExistence(timeout: 4))
+    }
+
     @MainActor func testNativeScenery() async throws {
         let app = scene("First Light.mp4")
         defer { XCUIDevice.shared.orientation = .portrait }
@@ -80,16 +98,36 @@ final class PlayerFlow: XCTestCase {
         tapPicture(app)
         try await Task.sleep(for: .milliseconds(600))
         capture("ui.native-controls")
-        let actions = app.buttons.allElementsBoundByIndex.map(\.label)
-        let list = XCTAttachment(string: actions.joined(separator: "\n"))
-        list.name = "ui.avkit-actions"
-        list.lifetime = .keepAlways
-        add(list)
+        XCTAssertTrue(app.buttons["进入全屏幕"].exists)
         XCUIDevice.shared.orientation = .landscapeLeft
         try await Task.sleep(for: .seconds(4))
         XCTAssertTrue(app.staticTexts["caption"].exists)
         XCTAssertGreaterThan(app.frame.width, app.frame.height)
         capture("ui.native-landscape")
+    }
+
+    @MainActor func testNativeFullscreen() async throws {
+        let app = scene("First Light.mp4")
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let enter = app.buttons["进入全屏幕"]
+        if !enter.exists { tapPicture(app) }
+        XCTAssertTrue(enter.waitForExistence(timeout: 3))
+        enter.tap()
+        try await Task.sleep(for: .seconds(1))
+        XCUIDevice.shared.orientation = .landscapeLeft
+        try await Task.sleep(for: .seconds(4))
+        capture("ui.native-fullscreen")
+        XCTAssertTrue(app.staticTexts["caption"].exists)
+        let exit = app.buttons.matching(NSPredicate(format: "label IN %@",
+            ["退出全屏幕", "退出全屏", "完成", "关闭", "关闭全屏幕", "Exit Full Screen"])).firstMatch
+        if !exit.exists { tapPicture(app) }
+        try await Task.sleep(for: .milliseconds(550))
+        capture("ui.native-full-controls")
+        let names = app.buttons.allElementsBoundByIndex.map(\.label)
+        XCTAssertTrue(exit.exists, "AVKit controls \(names)")
+        exit.tap()
+        XCTAssertTrue(app.buttons["captionsMenu"].waitForExistence(timeout: 4))
+        XCTAssertTrue(app.staticTexts["caption"].exists)
     }
 
     @MainActor func testPortraitScenery() async throws {
@@ -131,7 +169,9 @@ final class PlayerFlow: XCTestCase {
         XCTAssertTrue(app.staticTexts["caption"].exists)
         capture("ui.compat-clean")
         tapPicture(app)
-        XCTAssertTrue(app.buttons["compatFullscreen"].waitForExistence(timeout: 4))
+        try await Task.sleep(for: .milliseconds(600))
+        capture("ui.compat-revealed")
+        XCTAssertTrue(app.buttons["compatFullscreen"].waitForExistence(timeout: 3))
         app.buttons["compatFullscreen"].tap()
         XCTAssertTrue(app.buttons["captionsMenu"].waitForExistence(timeout: 4))
     }

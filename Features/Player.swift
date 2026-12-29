@@ -10,6 +10,13 @@ struct Player: View {
     @State private var picker: Pick?
     @State private var panel: PlaybackPanel?
     @State private var expanded = false
+    @State private var confirmed = false
+    @State private var mutedNotice = false
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+
+    private var event: UUID? {
+        session.phase == .loading || session.phase == .failed ? nil : session.captionEvent
+    }
 
     private var title: String {
         guard let name = session.entry?.video.name else { return String(localized: "播放") }
@@ -34,9 +41,6 @@ struct Player: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .overlay(alignment: .top) {
-            PlaybackNotice(session: session).allowsHitTesting(false)
-        }
         .preferredColorScheme(.dark)
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
@@ -45,10 +49,29 @@ struct Player: View {
         .toolbar(expanded ? .hidden : .visible, for: .navigationBar)
         .statusBarHidden(expanded)
         .toolbar {
+            if session.reading || (confirmed && session.enabled) || mutedNotice {
+                ToolbarItem(placement: .principal) { playbackNotice }
+            }
             ToolbarItemGroup(placement: .topBarTrailing) {
                 captionsMenu
                 playbackMenu
             }
+        }
+        .task(id: event) {
+            confirmed = event != nil
+            guard confirmed else { return }
+            if voiceOver, let timeline = session.timeline {
+                let message = "\(session.entry?.subtitle?.name ?? "")，\(timeline.cues.count) 条，首条 \(timestamp(session.firstTime, precise: true))，已开启"
+                UIAccessibility.post(notification: .announcement, argument: message)
+            }
+            do { try await Task.sleep(for: .seconds(voiceOver ? 7 : 3.5)) } catch { return }
+            confirmed = false
+        }
+        .task(id: session.silent) {
+            mutedNotice = session.silent
+            guard mutedNotice else { return }
+            do { try await Task.sleep(for: .seconds(5)) } catch { return }
+            mutedNotice = false
         }
         .sheet(item: $picker) { kind in
             FilePicker(kind) { url in
@@ -158,60 +181,31 @@ struct Player: View {
         }
         .accessibilityIdentifier("playbackMenu")
     }
-}
 
-/// Confirmation has a short lifetime. The complete, actionable details stay
-/// available in the captions sheet even when the picture has no current cue.
-private struct PlaybackNotice: View {
-    let session: Session
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
-    @Environment(\.verticalSizeClass) private var vertical
-    @State private var confirmed = false
-    @State private var mutedNotice = false
-
-    private var event: UUID? {
-        session.phase == .loading || session.phase == .failed ? nil : session.captionEvent
-    }
-
-    var body: some View {
-        VStack(spacing: 6) {
-            if session.reading {
-                ProgressView("读取字幕…")
-            } else if confirmed && session.enabled, let timeline = session.timeline {
-                VStack(spacing: 3) {
-                    Text(session.entry?.subtitle?.name ?? "").font(.subheadline.weight(.medium))
-                        .lineLimit(1).truncationMode(.middle)
-                    Text("\(timeline.cues.count) 条 · 首条 \(timestamp(session.firstTime, precise: true)) · 已开启")
-                        .font(.caption).monospacedDigit().foregroundStyle(.secondary)
-                }
-                .accessibilityElement(children: .combine)
-                .accessibilityIdentifier("captionReceipt")
+    // Keep the confirmation in the system title slot, outside the video.
+    @ViewBuilder private var playbackNotice: some View {
+        if session.reading {
+            ProgressView().accessibilityLabel("读取字幕")
+        } else if confirmed && session.enabled, let timeline = session.timeline {
+            let first = timestamp(session.firstTime, precise: true)
+            let time = session.firstTime < 3600000 ? String(first.dropFirst(3)) : first
+            VStack(spacing: 1) {
+                HStack(spacing: 4) {
+                    Text(session.entry?.subtitle?.name ?? "").truncationMode(.middle)
+                    Text("已开启").foregroundStyle(.secondary).layoutPriority(1)
+                }.font(.subheadline.weight(.medium))
+                Text("\(timeline.cues.count) 条 · 首条 \(time)")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .minimumScaleFactor(0.9)
             }
-            if mutedNotice { Label("视频没有音轨", systemImage: "speaker.slash") }
-        }
-        .multilineTextAlignment(.center)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(.black.opacity(confirmed || mutedNotice || session.reading ? 0.66 : 0),
-                    in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .padding(.horizontal, 20)
-        .padding(.top, vertical == .compact ? 2 : 18)
-        .task(id: event) {
-            confirmed = event != nil
-            guard confirmed else { return }
-            if voiceOver, let timeline = session.timeline {
-                let message = "\(session.entry?.subtitle?.name ?? "")，\(timeline.cues.count) 条，首条 \(timestamp(session.firstTime, precise: true))，已开启"
-                UIAccessibility.post(notification: .announcement, argument: message)
-            }
-            do { try await Task.sleep(for: .seconds(voiceOver ? 7 : 3.5)) } catch { return }
-            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { confirmed = false }
-        }
-        .task(id: session.silent) {
-            mutedNotice = session.silent
-            guard mutedNotice else { return }
-            do { try await Task.sleep(for: .seconds(4)) } catch { return }
-            mutedNotice = false
+            .lineLimit(1)
+            .dynamicTypeSize(...DynamicTypeSize.xLarge)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("captionReceipt")
+        } else if mutedNotice {
+            Label("视频没有音轨", systemImage: "speaker.slash")
+                .font(.subheadline.weight(.medium)).lineLimit(1)
         }
     }
 }

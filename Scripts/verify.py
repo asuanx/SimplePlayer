@@ -12,7 +12,10 @@ import sys
 import tempfile
 import zipfile
 from install import generate
-from simulator import select
+from simulator import compact, select
+assert compact([{"isAvailable": True, "version": "27.2", "identifier": "test.iOS-27",
+                 "supportedDeviceTypes": [{"name": "iPhone 17", "identifier": "large"},
+                                          {"name": "iPhone 13 mini", "identifier": "small"}]}]) == ("small", "test.iOS-27")
 assert select({"iOS-27": [{"name":"iPhone Duo","udid":"a"},{"name":"iPhone 17 Pro","udid":"b"}]}) == "b"
 
 root = Path(__file__).resolve().parents[1]

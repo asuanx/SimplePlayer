@@ -113,4 +113,70 @@ final class Integration: XCTestCase {
         XCTAssertNotNil(session.issue)
         XCTAssertEqual(session.timeline?.cues.first?.text, "旧字幕")
     }
+
+    @MainActor func testCaptionOverlayOnRotationAndFill() throws {
+        let overlay = CaptionOverlay(frame: CGRect(x: 0, y: 0, width: 402, height: 730))
+        let caption = try XCTUnwrap(overlay.subviews.compactMap { $0 as? UILabel }
+            .first { $0.accessibilityIdentifier == "caption" })
+        XCTAssertFalse(overlay.isUserInteractionEnabled)
+        let words = "Morning found us on the lake.\n天亮时，我们已在湖心。"
+        let scene = Cue(start: 0, end: 22500, text: words)
+        overlay.picture = { _ in CGRect(x: 0, y: 252, width: 402, height: 226) }
+        overlay.update([scene], CaptionStyle(), .automatic)
+        overlay.layoutIfNeeded()
+        XCTAssertEqual(caption.accessibilityLabel, words)
+        XCTAssertFalse(caption.isHidden)
+        XCTAssertGreaterThan(caption.frame.minY, 478)
+        XCTAssertTrue(overlay.bounds.contains(caption.frame))
+        XCTAssertEqual(caption.frame.midX, overlay.bounds.midX, accuracy: 1)
+        XCTAssertGreaterThanOrEqual(caption.bounds.height,
+                                    caption.sizeThatFits(CGSize(width: caption.bounds.width, height: 1000)).height)
+        overlay.frame = CGRect(x: 0, y: 0, width: 812, height: 320)
+        overlay.picture = { $0.bounds }
+        overlay.layoutIfNeeded()
+        XCTAssertTrue(overlay.bounds.contains(caption.frame))
+        XCTAssertLessThan(caption.frame.maxY, overlay.bounds.maxY - 60)
+        var style = CaptionStyle()
+        style.mode = .chinese
+        style.elevation = 1
+        overlay.update([scene], style, .automatic)
+        overlay.layoutIfNeeded()
+        XCTAssertEqual(caption.accessibilityLabel, "天亮时，我们已在湖心。")
+        XCTAssertLessThan(caption.frame.minY, 20)
+        overlay.update([], style, .automatic)
+        XCTAssertTrue(caption.isHidden)
+    }
+
+    @MainActor func testCaptionSelectionAndJump() async throws {
+        let folder = Bundle.main.bundleURL.appendingPathComponent("Generated")
+        let session = Session(Preferences(), Library(inMemory: true))
+        defer { session.close() }
+        session.open(folder.appendingPathComponent("First Light.mp4"))
+        for _ in 0..<160 where session.position == 0 && session.phase != .failed {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        session.pause()
+        XCTAssertTrue(session.engine is NativeEngine)
+        session.loadText(url: folder.appendingPathComponent("Lake.srt"))
+        for _ in 0..<160 where session.reading { try await Task.sleep(for: .milliseconds(25)) }
+        XCTAssertTrue(session.enabled)
+        XCTAssertNotNil(session.captionEvent)
+        XCTAssertEqual(session.timeline?.cues.count, 2)
+        XCTAssertTrue(session.active.first?.text.contains("湖心") == true)
+        session.setOffset(3500)
+        XCTAssertTrue(session.active.isEmpty)
+        session.toggleSubtitle()
+        XCTAssertFalse(session.enabled)
+        session.jumpToFirstCaption()
+        for _ in 0..<100 where session.engine?.milliseconds != 3500 {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertTrue(session.enabled)
+        XCTAssertEqual(session.position, 3500, accuracy: 30)
+        XCTAssertEqual(session.active.first?.start, 0)
+        session.toggleSubtitle()
+        XCTAssertTrue(session.active.isEmpty)
+        session.close()
+        XCTAssertNil(session.captionEvent)
+    }
 }

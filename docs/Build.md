@@ -6,6 +6,12 @@ Windows 11 安装 Git、PowerShell 7、Python 3、FFmpeg 和 Swift for Windows�
 
 先核对 GitHub 账户私有仓库 Actions 余量和预算，macOS 分钟与产物存储可能收费，镜像会滚动更新。获授权后将源码推到自己的私有库，禁用公开访问。推送或手动启动模拟器任务，无签名凭据。查看 xcodebuild 输出、测试报告和实际 Xcode 版本。手动签名任务只允许可信默认分支，使用带审核的 ios-signing 环境。不要将 Apple 密码、验证码或签名文件放入代码、聊天或日志。
 
+[GitHub 标准运行器表](https://docs.github.com/en/actions/reference/runners/github-hosted-runners#standard-github-hosted-runners-for-public-repositories) 将 xcode-27 列为标准 macOS。公开仓库在该标签下的计算免费且无每月累计时长上限。[单个托管任务仍限制六小时](https://docs.github.com/en/actions/reference/limits)，大型运行器和额外存储有[独立计费规则](https://docs.github.com/en/billing/concepts/product-billing/github-actions)。公开会使[提交历史、构建记录及日志对外可见](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/managing-repository-settings/setting-repository-visibility)，无法收回已复制的内容。当前模拟器和签名工作流均限定私有仓库。未经本人明确同意不得切换可见性。
+
+### 小屏和辅助功能
+
+手动触发 iOS simulator 时可选 display_checks。它在常规自动测试成功后创建额外的临时 iPhone 模拟器，优先选择运行时支持的紧凑机型，开启深色、辅助功能大字和增强对比度，导出首页、横片及竖片截图。脚本退出时只清理它创建的临时设备。会额外使用 macOS 计算时间。手边有 Mac 时，先运行 bash Scripts/test.sh，再运行 bash Scripts/display-check.sh。下载 simulator-results 后查看 layouts 目录和 display.log，确认文字清晰、按钮和字幕完整、无重叠。该检查不能替代真机 VoiceOver、音量和中断测试。
+
 ## Ad Hoc 私测
 
 需要有效 Apple Developer Program，设备连接 Windows 的 Apple 设备应用，点序列号查看并复制 UDID，向开发者门户登记。创建与 Bundle ID 匹配的显式 App ID、Apple Distribution 证书及含私钥的密码保护 p12，创建 Ad Hoc 描述文件勾选证书和设备。签名环境 Secrets 设 P12_BASE64、P12_PASSWORD、PROFILE_BASE64、TEAM_ID、BUNDLE_ID。只在本机对文件使用 [Convert]::ToBase64String([IO.File]::ReadAllBytes($path)) | Set-Clipboard，粘贴到对应 Secret 后清除剪贴板。手动触发导出，临时钥匙串用后销毁。无凭据则待签名。
@@ -33,7 +39,7 @@ gh run view 运行编号 --log-failed
 gh run download 运行编号 -n simulator-results -D out/ci
 ~~~
 
-如需手动复测，先查看 [Actions 使用量](https://github.com/settings/billing) 及 [预算与超支保护](https://github.com/settings/billing/budgets)。当前项目只用标准托管运行器，按账户当月包含的计算额与存储分别扣减，失败运行也消耗额度，私库可设 Actions 零额外预算且阻止超量。详见 [GitHub 计费](https://docs.github.com/en/billing/concepts/product-billing/github-actions)。模拟器与无签名 Release 共用一个任务，限 20 分钟，产物保留三天。签名任务限 35 分钟，IPA 保留一天。无授权不要改付费设置。私有库部分保护功能受套餐限制，不能配审批时仅让本人保有写权限，先检查默认分支 SHA 和全部脚本，再操作签名。
+如需手动复测，先查看 [Actions 使用量](https://github.com/settings/billing) 及 [预算与超支保护](https://github.com/settings/billing/budgets)。当前项目只用标准托管运行器，按账户当月包含的计算额与存储分别扣减，失败运行也消耗额度，私库可设 Actions 零额外预算且阻止超量。详见 [GitHub 计费](https://docs.github.com/en/billing/concepts/product-billing/github-actions)。模拟器与无签名 Release 共用一个任务，限 20 分钟，导出的测试截图和日志保留两天。完整 xcresult 保留在本地 Mac 的 out 目录，云端只上传检查所需的附件和日志，减少存储用量。签名任务限 35 分钟，IPA 保留一天。无授权不要改付费设置。私有库部分保护功能受套餐限制，不能配审批时仅让本人保有写权限，先检查默认分支 SHA 和全部脚本，再操作签名。
 
 Mac 本地选择 DEVELOPER_DIR=/Applications/Xcode_27.2.app/Contents/Developer，先 export 该变量。BUNDLE_ID=com.yourcompany.simpleplayer bash Scripts/generate.sh 可以覆盖标识；随后 open SimplePlayer.xcodeproj，选择共享 SimplePlayer 方案。若测试后要真机运行，先重新生成干净工程。测试工程的 Vendor/Generated 为模拟器专用合成资源。Xcode 自测用自动签名，Ad Hoc 导出工作流用手动签名。确认 Release 的 .app 无 Generated 文件夹。
 

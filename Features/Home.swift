@@ -76,6 +76,9 @@ struct Home: View {
     @State private var settings = false
     @State private var confirm = false
     @State private var copies = false
+    #if DEBUG && targetEnvironment(simulator)
+    @State private var launchedFixture = false
+    #endif
 
     private var entries: [Entry] { session.prefs.history ? session.library.entries : [] }
 
@@ -188,10 +191,12 @@ struct Home: View {
 
     #if DEBUG && targetEnvironment(simulator)
     private func launchFixture() {
+        guard !launchedFixture else { return }
         let env = ProcessInfo.processInfo.environment
         guard let name = env["SYNTHETIC_VIDEO"], ["av.mp4", "hevc.mov", "av.mkv", "legacy.avi", "broken.mp4",
                                                     "First Light.mp4", "First Light.mkv", "Daybreak.mp4"].contains(name) else { return }
         let url = Bundle.main.bundleURL.appendingPathComponent("Generated").appendingPathComponent(name)
+        launchedFixture = true
         session.open(url, forceVLC: env["FORCE_VLC"] == "1")
         showing = true
     }

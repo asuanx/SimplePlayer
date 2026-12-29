@@ -30,7 +30,7 @@ final class CaptionOverlay: UIView {
     static let fallback = "NotoSansCJKsc-Regular"
     var preview = false
     var picture: ((CaptionOverlay) -> CGRect)?
-    var controls: CGFloat = 64 {
+    var controls: CGFloat = 54 {
         didSet { if oldValue != controls { setNeedsLayout() } }
     }
 
@@ -220,35 +220,5 @@ struct NativeSurface: UIViewControllerRepresentable {
         coordinator.boundsObservation?.invalidate()
         coordinator.overlay.removeFromSuperview()
         controller.player = nil
-    }
-}
-
-struct CompatibleSurface: UIViewRepresentable {
-    let engine: CompatibleEngine
-    let session: Session
-    let controls: CGFloat
-
-    func makeCoordinator() -> CaptionOverlay { CaptionOverlay(frame: .zero) }
-
-    func makeUIView(context: Context) -> UIView {
-        let host = UIView()
-        host.clipsToBounds = true
-        let captions = context.coordinator
-        captions.picture = { [weak engine] view in
-            guard let size = engine?.fittedSize, size.width > 0, size.height > 0 else { return view.bounds }
-            return AVMakeRect(aspectRatio: size, insideRect: view.bounds)
-        }
-        engine.onGeometryChange = { [weak captions] in captions?.setNeedsLayout() }
-        for view in [engine.surface, captions] {
-            view.frame = host.bounds
-            view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-            host.addSubview(view)
-        }
-        return host
-    }
-
-    func updateUIView(_ view: UIView, context: Context) {
-        context.coordinator.controls = controls
-        context.coordinator.update(session.active, session.prefs.style, session.entry?.order ?? .automatic)
     }
 }
