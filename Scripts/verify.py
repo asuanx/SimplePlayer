@@ -44,11 +44,17 @@ else:
     assert font["name"].getDebugName(6) == "NotoSansCJKsc-Regular"
     assert all(ord(c) in font.getBestCmap() for c in "中文字幕测试你忘了今天是什么日子吗？")
     print("Font cmap and PostScript name OK:", len(font.getBestCmap()))
-archive = Path("Tests/Synthetic.zip")
-assert hashlib.sha256(archive.read_bytes()).hexdigest() == Path("Tests/Synthetic.sha256").read_text().split()[0]
-with zipfile.ZipFile(archive) as fixtures:
-    assert set(fixtures.namelist()) == {"av.mp4","av.mkv","legacy.avi","hevc.mov","captions.srt","broken.mp4"}
-    fixtures.extractall("Tests/Generated")
+for name, expected in [
+    ("Synthetic", {"av.mp4", "av.mkv", "legacy.avi", "hevc.mov", "captions.srt", "broken.mp4"}),
+    ("Scenes", {"First Light.mp4", "First Light.mkv", "Daybreak.mp4", "Lake.srt"}),
+]:
+    archive = Path(f"Tests/{name}.zip")
+    assert hashlib.sha256(archive.read_bytes()).hexdigest() == archive.with_suffix(".sha256").read_text().split()[0]
+    with zipfile.ZipFile(archive) as fixtures:
+        assert sorted(fixtures.namelist()) == sorted(expected)
+        fixtures.extractall("Tests/Generated")
+assert hashlib.sha256(Path("Tests/Art/FirstLight.png").read_bytes()).hexdigest() == \
+    "567b7ab06eb5087b081f035e10f0a98c68e38e84795c49d6f4d21e68264a67d4"
 for base in ["App","Storage","Subtitles","Playback","Features"]:
     for file in Path(base).glob("*.swift"):
         code = file.read_text(encoding="utf8")

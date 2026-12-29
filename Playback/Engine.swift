@@ -146,6 +146,8 @@ extension CMTime {
     private var filling = false
     private var lastSize = CGSize.zero
     private var lastVideo = CGSize.zero
+    var fittedSize: CGSize? { filling ? nil : lastVideo }
+    var onGeometryChange: (() -> Void)?
 
     init(url: URL) {
         surface.backgroundColor = .black
@@ -165,6 +167,7 @@ extension CMTime {
             lastSize = bounds
             lastVideo = video
             filling = fill
+            onGeometryChange?()
             if fill && video.width > 0 && video.height > 0 && bounds.width > 0 && bounds.height > 0 {
                 let ratio = max(bounds.width / video.width, bounds.height / video.height)
                 player.scaleFactor = Float(ratio * surface.contentScaleFactor)
@@ -206,6 +209,7 @@ extension CMTime {
     }
     func stop() {
         pending = nil
+        onGeometryChange = nil
         player.stop()
         player.drawable = nil
         player.media = nil

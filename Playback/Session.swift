@@ -21,6 +21,7 @@ import Observation
     private(set) var timeline: Timeline?
     private(set) var active: [Cue] = []
     private(set) var reading = false
+    private(set) var captionEvent: UUID?
     var brightness = Double(UIScreen.main.brightness)
     private var originalBrightness: CGFloat?
     private var access: Access?
@@ -306,6 +307,7 @@ import Observation
         access = nil
         if let originalBrightness { UIScreen.main.brightness = originalBrightness }
         originalBrightness = nil
+        brightness = Double(UIScreen.main.brightness)
         UIApplication.shared.isIdleTimerDisabled = previousIdle
         resuming?.cancel()
         interrupted = false
@@ -313,6 +315,7 @@ import Observation
         phase = .idle
         entry = nil
         timeline = nil
+        captionEvent = nil
         active = []
         pending = nil
         issue = nil
@@ -323,6 +326,9 @@ import Observation
         seeking = nil
         startPosition = nil
         tracks = []
+        selected = -1
+        fill = false
+        lastTracks = .distantPast
         position = 0
         duration = 0
     }
@@ -373,6 +379,7 @@ import Observation
         if prefs.history && entry != nil { library.rememberCharset(choice.charset, for: data.ref.key) }
         entry?.disabled = false
         timeline = choice.timeline
+        captionEvent = UUID()
         pending = nil
         refreshBoundaries()
         save()
@@ -386,6 +393,12 @@ import Observation
         entry?.disabled.toggle()
         refreshBoundaries()
         save()
+    }
+
+    func jumpToFirstCaption() {
+        guard timeline != nil else { return }
+        if !enabled { toggleSubtitle() }
+        seek(firstTime)
     }
 
     func setOrder(_ value: LineOrder) { entry?.order = value; save() }

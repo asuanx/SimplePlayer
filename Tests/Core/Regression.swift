@@ -94,6 +94,28 @@ struct Regression {
         try check(CaptionParser.milliseconds("01:60:02.123") == nil)
         try check(CaptionParser.milliseconds("888888888888888:00:00.0") == nil)
         try check(PlaybackRules.match([files[2]], video: video) == nil)
+        for (width, height) in [(320, 460), (375, 667), (402, 734), (430, 790), (790, 294), (900, 404)] {
+            let safe = CGRect(x: 12, y: 6, width: width, height: height)
+            for ratio in [9.0 / 16, 1.0, 4.0 / 3, 16.0 / 9, 2.39] {
+                let h = min(safe.width / CGFloat(ratio), safe.height)
+                let picture = CGRect(x: safe.minX, y: safe.midY - h / 2, width: safe.width, height: h)
+                for lines in [26, 58, 96] {
+                    let size = CGSize(width: 260, height: lines)
+                    let frame = CaptionLayout.frame(content: size, safe: safe, picture: picture,
+                                                    controls: 60, elevation: 0)
+                    try check(safe.contains(frame))
+                    try check(frame.minY >= picture.maxY || frame.maxY <= picture.maxY)
+                    try check(abs(safe.midX - frame.midX) < 0.01 && frame.maxY <= safe.maxY - 59.99)
+                    let raised = CaptionLayout.frame(content: size, safe: safe, picture: picture,
+                                                     controls: 60, elevation: 1)
+                    try check(raised.minY <= frame.minY && safe.contains(raised))
+                }
+            }
+        }
+        try check(CaptionLayout.frame(content: .zero, safe: .zero, picture: .zero, controls: 0, elevation: 0) == .zero)
+        try check(playbackTime(-50) == "0:00")
+        try check(playbackTime(61999) == "1:01")
+        try check(playbackTime(3600000) == "01:00:00")
         return checks
     }
 }

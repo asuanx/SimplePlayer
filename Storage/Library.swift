@@ -101,11 +101,11 @@ struct Entry: Codable, Identifiable {
 }
 
 struct CaptionStyle: Codable, Equatable {
-    var size = 23.0
+    var size = 20.0
     var foreground = [1.0, 1.0, 1.0]
-    var stroke = 1.6
+    var stroke = 0.8
     var outline = [0.0, 0.0, 0.0]
-    var opacity = 0.18
+    var opacity = 0.0
     var elevation = 0.0
     var spacing = 3.0
     var mode = Reading.originalFirst

@@ -15,8 +15,11 @@ final class PlayerFlow: XCTestCase {
     @MainActor func testSettings() {
         let app = launch()
         XCTAssertTrue(app.buttons["settings"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["chooseVideo"].exists)
+        capture("ui.home")
         app.buttons["settings"].tap()
         XCTAssertTrue(app.navigationBars["设置"].waitForExistence(timeout: 5))
+        capture("ui.settings")
         app.buttons["完成"].tap()
         XCTAssertTrue(app.navigationBars["播放器"].waitForExistence(timeout: 5))
     }
@@ -32,16 +35,105 @@ final class PlayerFlow: XCTestCase {
         XCTAssertTrue(first.waitForExistence(timeout: 20))
         XCTAssertTrue(first.label.contains("TEST 123"))
         capture(name + "-intro")
-        let forward = app.buttons["forward10"]
+        let usePanel = !app.buttons["forward10"].exists
+        if usePanel { openAdjustments(app) }
+        let forward = app.buttons["forward10"].firstMatch
         XCTAssertTrue(forward.waitForExistence(timeout: 5))
         forward.tap()
         forward.tap()
+        if usePanel { app.buttons["完成"].tap() }
         let later = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "你忘了今天是什么日子吗？")).firstMatch
         XCTAssertTrue(later.waitForExistence(timeout: 33))
         capture(name + "-29")
         app.buttons["captionsMenu"].tap()
         app.buttons["关闭字幕"].tap()
         XCTAssertFalse(later.exists)
+    }
+
+    @MainActor private func openAdjustments(_ app: XCUIApplication) {
+        app.buttons["playbackMenu"].tap()
+        XCTAssertTrue(app.buttons["播放调节"].waitForExistence(timeout: 4))
+        app.buttons["播放调节"].tap()
+        XCTAssertTrue(app.sliders["brightness"].waitForExistence(timeout: 5))
+    }
+
+    @MainActor private func scene(_ name: String, force: Bool = false) -> XCUIApplication {
+        XCUIDevice.shared.orientation = .portrait
+        let app = launch(name, force: force)
+        let caption = app.staticTexts["caption"]
+        XCTAssertTrue(caption.waitForExistence(timeout: 18))
+        XCTAssertTrue(caption.label.contains("天亮时"))
+        return app
+    }
+
+    @MainActor private func tapPicture(_ app: XCUIApplication) {
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.27, dy: 0.44)).tap()
+    }
+
+    @MainActor func testNativeScenery() async throws {
+        let app = scene("First Light.mp4")
+        defer { XCUIDevice.shared.orientation = .portrait }
+        try await Task.sleep(for: .seconds(4))
+        XCTAssertFalse(app.otherElements["captionReceipt"].exists)
+        XCTAssertFalse(app.sliders["brightness"].exists)
+        capture("ui.wide")
+        tapPicture(app)
+        try await Task.sleep(for: .milliseconds(600))
+        capture("ui.native-controls")
+        let actions = app.buttons.allElementsBoundByIndex.map(\.label)
+        let list = XCTAttachment(string: actions.joined(separator: "\n"))
+        list.name = "ui.avkit-actions"
+        list.lifetime = .keepAlways
+        add(list)
+        XCUIDevice.shared.orientation = .landscapeLeft
+        try await Task.sleep(for: .seconds(4))
+        XCTAssertTrue(app.staticTexts["caption"].exists)
+        XCTAssertGreaterThan(app.frame.width, app.frame.height)
+        capture("ui.native-landscape")
+    }
+
+    @MainActor func testPortraitScenery() async throws {
+        let app = scene("Daybreak.mp4")
+        try await Task.sleep(for: .seconds(4))
+        capture("ui.portrait")
+        app.buttons["captionsMenu"].tap()
+        XCTAssertTrue(app.buttons["同步和样式"].waitForExistence(timeout: 5))
+        capture("ui.caption-menu")
+        app.buttons["同步和样式"].tap()
+        XCTAssertTrue(app.navigationBars["同步和样式"].waitForExistence(timeout: 5))
+        capture("ui.caption-settings")
+        app.buttons["完成"].tap()
+        openAdjustments(app)
+        capture("ui.adjustments")
+        app.buttons["完成"].tap()
+        XCTAssertTrue(app.buttons["playbackMenu"].waitForExistence(timeout: 5))
+    }
+
+    @MainActor func testCompatibleScenery() async throws {
+        let app = scene("First Light.mkv", force: true)
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let toggle = app.buttons["compatPlay"]
+        if !toggle.exists { tapPicture(app) }
+        XCTAssertTrue(toggle.waitForExistence(timeout: 3))
+        toggle.tap()
+        try await Task.sleep(for: .seconds(4))
+        XCTAssertTrue(app.sliders["compatTimeline"].exists)
+        capture("ui.compat-controls")
+        app.buttons["compatFullscreen"].tap()
+        XCUIDevice.shared.orientation = .landscapeRight
+        try await Task.sleep(for: .seconds(1))
+        XCTAssertFalse(app.buttons["captionsMenu"].exists)
+        XCTAssertGreaterThan(app.frame.width, app.frame.height)
+        capture("ui.compat-fullscreen")
+        toggle.tap()
+        try await Task.sleep(for: .seconds(5))
+        XCTAssertFalse(toggle.exists)
+        XCTAssertTrue(app.staticTexts["caption"].exists)
+        capture("ui.compat-clean")
+        tapPicture(app)
+        XCTAssertTrue(app.buttons["compatFullscreen"].waitForExistence(timeout: 4))
+        app.buttons["compatFullscreen"].tap()
+        XCTAssertTrue(app.buttons["captionsMenu"].waitForExistence(timeout: 4))
     }
 
     @MainActor func testDamaged() {

@@ -84,9 +84,9 @@ struct Home: View {
             Group {
                 if entries.isEmpty {
                     ContentUnavailableView {
-                        Label("选择本地视频", systemImage: "play.rectangle")
+                        Label("打开本地视频", systemImage: "play.rectangle.on.rectangle.fill")
                     } description: {
-                        Text("从「文件」打开视频，播放时可单独添加字幕。")
+                        Text("从「文件」选择视频，播放时可添加字幕。")
                     } actions: {
                         Button("选择视频") { picker = .video }
                             .buttonStyle(.borderedProminent).controlSize(.large)
@@ -108,6 +108,7 @@ struct Home: View {
                         Button("复制到应用") { confirm = true }
                         Button("查看本机副本") { copies = true }
                     } label: { Label("打开视频", systemImage: "folder.badge.plus") }
+                    .accessibilityIdentifier("openMenu")
                     Button { settings = true } label: { Label("设置", systemImage: "gearshape") }
                         .accessibilityIdentifier("settings")
                 }
@@ -148,16 +149,30 @@ struct Home: View {
                         session.open(restore: entry)
                         showing = true
                     } label: {
-                        HStack {
-                            Image(systemName: entry.finished ? "checkmark.circle" : "play.circle")
-                                .font(.title2).foregroundStyle(Color.accentColor)
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(entry.video.name).lineLimit(2)
-                                Text(entry.finished ? "已看完" : "\(timestamp(entry.position)) / \(timestamp(entry.duration))")
-                                    .font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
-                                Text(entry.updated, style: .relative).font(.caption).foregroundStyle(.secondary)
+                        HStack(spacing: 14) {
+                            Image(systemName: entry.finished ? "checkmark.circle.fill" : "play.circle.fill")
+                                .font(.title).foregroundStyle(entry.finished ? Color.secondary : Color.accentColor)
+                                .accessibilityHidden(true)
+                            VStack(alignment: .leading, spacing: 5) {
+                                Text(entry.video.name).lineLimit(2).truncationMode(.middle)
+                                    .multilineTextAlignment(.leading)
+                                ViewThatFits(in: .horizontal) {
+                                    HStack(spacing: 8) {
+                                        progress(entry)
+                                        Spacer()
+                                        Text(entry.updated, style: .relative)
+                                    }
+                                    VStack(alignment: .leading) {
+                                        progress(entry)
+                                        Text(entry.updated, style: .relative)
+                                    }
+                                }
+                                .font(.subheadline).foregroundStyle(.secondary)
                             }
-                        }.frame(minHeight: 44)
+                        }
+                        .padding(.vertical, 5)
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .swipeActions { Button("移除", role: .destructive) { session.library.remove(entry.id) } }
@@ -166,10 +181,16 @@ struct Home: View {
         }
     }
 
+    private func progress(_ entry: Entry) -> some View {
+        Text(entry.finished ? "已看完" : "\(playbackTime(entry.position)) / \(playbackTime(entry.duration))")
+            .monospacedDigit()
+    }
+
     #if DEBUG && targetEnvironment(simulator)
     private func launchFixture() {
         let env = ProcessInfo.processInfo.environment
-        guard let name = env["SYNTHETIC_VIDEO"], ["av.mp4","hevc.mov","av.mkv","legacy.avi","broken.mp4"].contains(name) else { return }
+        guard let name = env["SYNTHETIC_VIDEO"], ["av.mp4", "hevc.mov", "av.mkv", "legacy.avi", "broken.mp4",
+                                                    "First Light.mp4", "First Light.mkv", "Daybreak.mp4"].contains(name) else { return }
         let url = Bundle.main.bundleURL.appendingPathComponent("Generated").appendingPathComponent(name)
         session.open(url, forceVLC: env["FORCE_VLC"] == "1")
         showing = true

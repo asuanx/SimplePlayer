@@ -8,7 +8,7 @@ if (Test-Path .local/kit/LocalApp/Programs/Swift) {
 }
 New-Item -ItemType Directory -Force .build | Out-Null
 swiftc --version
-swiftc -swift-version 5 Subtitles/Decoder.swift Subtitles/Parser.swift Subtitles/Timeline.swift Playback/Rules.swift Tests/Core/Regression.swift -o .build/core.exe
+swiftc -swift-version 5 Subtitles/Decoder.swift Subtitles/Parser.swift Subtitles/Timeline.swift Subtitles/CaptionLayout.swift Playback/Rules.swift Tests/Core/Regression.swift -o .build/core.exe
 if ($LASTEXITCODE) { throw 'Swift compilation failed' }
 & .build/core.exe
 if ($LASTEXITCODE) { throw 'Regression failed' }

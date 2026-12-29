@@ -4,8 +4,10 @@ cd "$(dirname "$0")/.."
 xcodebuild -version
 xcrun --sdk iphonesimulator --show-sdk-version
 shasum -a 256 -c Tests/Synthetic.sha256
+shasum -a 256 -c Tests/Scenes.sha256
 mkdir -p Vendor/Generated out
 unzip -oq Tests/Synthetic.zip -d Vendor/Generated
+unzip -oq Tests/Scenes.zip -d Vendor/Generated
 SIM_TESTS=1 bash Scripts/generate.sh
 device="$(xcrun simctl list devices available -j | python3 Scripts/simulator.py)"
 xcrun simctl bootstatus "$device" -b > out/boot.log &

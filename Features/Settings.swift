@@ -16,11 +16,15 @@ struct Settings: View {
         @Bindable var prefs = session.prefs
         NavigationStack {
             Form {
-                Section("播放") {
+                Section {
                     Picker("默认播放速度", selection: $prefs.rate) {
                         ForEach(speeds, id: \.self) { Text(speedLabel($0)).tag($0) }
                     }
                     Toggle("增强手势", isOn: $prefs.gestures)
+                } header: { Text("播放") } footer: {
+                    if prefs.gestures {
+                        Text("在「播放调节」双击左右时间可跳转十秒，左侧上下滑动可调亮度。兼容播放时可直接在画面上操作。")
+                    }
                 }
                 Section {
                     NavigationLink("字幕样式") { StyleEditor(prefs: prefs, cue: nil, order: .automatic) }
@@ -118,6 +122,33 @@ struct EncodingSheet: View {
     }
 }
 
+private struct CaptionInfo: View {
+    let session: Session
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        if let line = session.timeline {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(session.entry?.subtitle?.name ?? "")
+                    .font(.headline).lineLimit(2).truncationMode(.middle)
+                Text("\(line.cues.count) 条 · 首条 \(timestamp(session.firstTime, precise: true)) · \(session.enabled ? "已开启" : "已关闭")")
+                    .font(.subheadline.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("captionInfo")
+                if line.limitedEffects { Text("已省略绘图、复杂动画或卡拉 OK 效果。").font(.footnote) }
+                if line.skipped > 0 { Text("已跳过 \(line.skipped) 条无效或空白字幕。").font(.footnote) }
+            }
+            .padding(.vertical, 4)
+            if session.active.isEmpty {
+                Button {
+                    session.jumpToFirstCaption()
+                    dismiss()
+                } label: { Label("跳到首条", systemImage: "backward.end") }
+            }
+        }
+    }
+}
+
 struct CaptionSettings: View {
     let session: Session
     @Environment(\.dismiss) private var dismiss
@@ -155,7 +186,10 @@ struct CaptionSettings: View {
                 }
             }
             .navigationTitle("同步和样式")
-            .toolbar { Button("完成") { dismiss() } }
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } }
+            }
             .onAppear { input = String(session.offset) }
             .onChange(of: session.offset) { _, value in input = String(value) }
             .alert("请输入一天以内的整数毫秒值", isPresented: $invalid) {

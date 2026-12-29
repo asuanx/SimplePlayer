@@ -84,6 +84,12 @@ struct Timeline {
     }
 }
 
+func playbackTime(_ ms: Int) -> String {
+    let seconds = max(0, ms) / 1000
+    if seconds >= 3600 { return timestamp(ms) }
+    return String(format: "%d:%02d", seconds / 60, seconds % 60)
+}
+
 func timestamp(_ ms: Int, precise: Bool = false) -> String {
     let t = max(0, ms)
     let base = String(format: "%02d:%02d:%02d", t / 3600000, t / 60000 % 60, t / 1000 % 60)

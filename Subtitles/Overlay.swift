@@ -8,14 +8,31 @@ extension UIColor {
     }
 }
 
+private final class OutlineLabel: UILabel {
+    override func drawText(in rect: CGRect) {
+        guard let context = UIGraphicsGetCurrentContext() else { return super.drawText(in: rect) }
+        context.saveGState()
+        context.setLineJoin(.round)
+        context.setMiterLimit(1)
+        super.drawText(in: rect)
+        context.restoreGState()
+    }
+}
+
 final class CaptionOverlay: UIView {
     private let label = UILabel()
-    private let border = UILabel()
+    private let border = OutlineLabel()
+    private let backdrop = UIView()
     private var values: [Cue] = []
     private var style = CaptionStyle()
     private var order = LineOrder.automatic
-    var preview = false
+    private static let han = try? NSRegularExpression(pattern: #"\p{Han}+"#)
     static let fallback = "NotoSansCJKsc-Regular"
+    var preview = false
+    var picture: ((CaptionOverlay) -> CGRect)?
+    var controls: CGFloat = 64 {
+        didSet { if oldValue != controls { setNeedsLayout() } }
+    }
 
     static func covers(_ font: UIFont, _ text: String) -> Bool {
         let units = Array(text.utf16)
@@ -27,17 +44,22 @@ final class CaptionOverlay: UIView {
         super.init(frame: frame)
         isUserInteractionEnabled = false
         backgroundColor = .clear
-        label.numberOfLines = 0
-        label.textAlignment = .center
-        label.isUserInteractionEnabled = false
+        backdrop.layer.cornerCurve = .continuous
+        backdrop.layer.cornerRadius = 7
+        addSubview(backdrop)
+        for line in [border, label] {
+            line.numberOfLines = 0
+            line.textAlignment = .center
+            line.isUserInteractionEnabled = false
+            line.backgroundColor = .clear
+            addSubview(line)
+        }
         label.accessibilityIdentifier = "caption"
         label.isAccessibilityElement = true
-        border.numberOfLines = 0
-        border.textAlignment = .center
-        border.isUserInteractionEnabled = false
         border.isAccessibilityElement = false
-        addSubview(border)
-        addSubview(label)
+        border.layer.shadowOffset = CGSize(width: 0, height: 1)
+        border.layer.shadowRadius = 1.6
+        border.layer.shadowOpacity = 0.6
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self, UITraitAccessibilityContrast.self]) {
             (view: CaptionOverlay, _: UITraitCollection) in view.render()
         }
@@ -52,70 +74,92 @@ final class CaptionOverlay: UIView {
         render()
     }
 
+    private func typeset(_ text: String, cue: Cue, size: CGFloat, paragraph: NSParagraphStyle) -> NSMutableAttributedString {
+        let base = UIFont.systemFont(ofSize: size, weight: cue.bold ? .bold : .medium)
+        let systemName = cue.bold ? "PingFangSC-Semibold" : "PingFangSC-Medium"
+        let fallbackFont = UIFont(name: Self.fallback, size: size)
+        var attrs: [NSAttributedString.Key: Any] = [
+            .font: base, .foregroundColor: UIColor(rgb: style.foreground), .paragraphStyle: paragraph,
+            .obliqueness: cue.italic ? 0.18 : 0, .underlineStyle: cue.underline ? NSUnderlineStyle.single.rawValue : 0
+        ]
+        if let fallbackFont {
+            let descriptor = base.fontDescriptor.addingAttributes([
+                UIFontDescriptor.AttributeName.cascadeList: [UIFontDescriptor(name: systemName, size: size), fallbackFont.fontDescriptor]
+            ])
+            attrs[.font] = UIFont(descriptor: descriptor, size: size)
+        }
+        let line = NSMutableAttributedString(string: text, attributes: attrs)
+        let ns = text as NSString
+        let system = UIFont(name: systemName, size: size)
+        for match in Self.han?.matches(in: text, range: NSRange(location: 0, length: ns.length)) ?? [] {
+            let part = ns.substring(with: match.range)
+            if let system, Self.covers(system, part) {
+                line.addAttribute(.font, value: system, range: match.range)
+            } else if let fallbackFont, Self.covers(fallbackFont, part) {
+                line.addAttribute(.font, value: fallbackFont, range: match.range)
+            }
+        }
+        return line
+    }
+
     private func render() {
         let output = NSMutableAttributedString(string: "")
         let paragraph = NSMutableParagraphStyle()
         paragraph.alignment = .center
-        paragraph.lineSpacing = CGFloat(style.spacing)
+        paragraph.paragraphSpacing = CGFloat(style.spacing)
         paragraph.lineBreakMode = .byWordWrapping
         let size = min(CGFloat(68), UIFontMetrics.default.scaledValue(for: CGFloat(style.size)))
-        let fallbackFont = UIFont(name: Self.fallback, size: size)
         for cue in values {
-            let text = cue.displayed(style.mode, order: order)
-            let base = UIFont.systemFont(ofSize: size, weight: cue.bold ? .bold : .medium)
-            var attrs: [NSAttributedString.Key: Any] = [
-                .font: base, .foregroundColor: UIColor(rgb: style.foreground),
-                .paragraphStyle: paragraph,
-                .obliqueness: cue.italic ? 0.18 : 0,
-                .underlineStyle: cue.underline ? NSUnderlineStyle.single.rawValue : 0
-            ]
-            if let fallbackFont {
-                let descriptor = base.fontDescriptor.addingAttributes([
-                    UIFontDescriptor.AttributeName.cascadeList: [UIFontDescriptor(name: "PingFangSC-Regular", size: size), fallbackFont.fontDescriptor]
-                ])
-                attrs[.font] = UIFont(descriptor: descriptor, size: size)
-            }
-            let line = NSMutableAttributedString(string: text, attributes: attrs)
-            if let fallbackFont {
-                let ns = text as NSString
-                let han = try? NSRegularExpression(pattern: #"\p{Han}+"#)
-                for match in han?.matches(in: text, range: NSRange(location: 0, length: ns.length)) ?? [] {
-                    let part = ns.substring(with: match.range)
-                    if let system = UIFont(name: "PingFangSC-Regular", size: size), Self.covers(system, part) { continue }
-                    if Self.covers(fallbackFont, part) { line.addAttribute(.font, value: fallbackFont, range: match.range) }
+            let lines = cue.displayed(style.mode, order: order).components(separatedBy: "\n")
+            let chinese = lines.map { $0.range(of: #"\p{Han}"#, options: .regularExpression) != nil }
+            let pair = lines.count == 2 && chinese[0] != chinese[1]
+            for (i, text) in lines.enumerated() where !text.isEmpty {
+                let pointSize = pair && !chinese[i] ? max(12, size * 0.84) : size
+                let line = typeset(text, cue: cue, size: pointSize, paragraph: paragraph)
+                if output.length > 0 {
+                    let last = output.attributes(at: output.length - 1, effectiveRange: nil)
+                    output.append(NSAttributedString(string: "\n", attributes: last))
                 }
+                output.append(line)
             }
-            if output.length > 0 { output.append(NSAttributedString(string: "\n", attributes: attrs)) }
-            output.append(line)
         }
-        // Draw the outline behind a clean fill. A single stroked glyph can
-        // obscure thin CJK stems when UIKit centers the stroke on their edges.
+        // Keep a clean foreground for thin CJK stems. Use each run's real
+        // point size to give both languages the same optical stroke width.
         let stroke = NSMutableAttributedString(attributedString: output)
-        stroke.addAttributes([.foregroundColor: UIColor(rgb: style.outline),
-                              .strokeColor: UIColor(rgb: style.outline),
-                              .strokeWidth: -200 * style.stroke / Double(size)],
-                             range: NSRange(location: 0, length: stroke.length))
+        let outline = UIColor(rgb: style.outline)
+        output.enumerateAttribute(.font, in: NSRange(location: 0, length: output.length)) { font, range, _ in
+            let points = (font as? UIFont)?.pointSize ?? size
+            stroke.addAttributes([.foregroundColor: outline, .strokeColor: outline,
+                                  .strokeWidth: -200 * self.style.stroke / Double(points)], range: range)
+        }
         border.attributedText = stroke
-        border.isHidden = output.length == 0
         label.attributedText = output
         label.accessibilityLabel = output.string
+        border.isHidden = output.length == 0 || style.stroke == 0
         label.isHidden = output.length == 0
+        backdrop.isHidden = output.length == 0
         let alpha = traitCollection.accessibilityContrast == .high ? max(style.opacity, 0.65) : style.opacity
-        border.backgroundColor = UIColor.black.withAlphaComponent(CGFloat(alpha))
+        backdrop.backgroundColor = UIColor.black.withAlphaComponent(CGFloat(alpha))
+        setNeedsLayout()
+    }
+
+    override func safeAreaInsetsDidChange() {
+        super.safeAreaInsetsDidChange()
         setNeedsLayout()
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        let safe = bounds.inset(by: safeAreaInsets)
-        let width = max(1, safe.width - 24)
-        let needed = label.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
-        let bottom = preview ? 6 : min(82, safe.height * 0.22)
-        let available = max(1, safe.height - bottom - 6)
-        let h = min(needed.height + 6, available)
-        let w = min(width, needed.width + 14)
-        let y = safe.maxY - bottom - h - (available - h) * CGFloat(style.elevation)
-        label.frame = CGRect(x: safe.midX - w / 2, y: y, width: w, height: h).integral
+        guard !label.isHidden, !bounds.isEmpty else { return }
+        let safe = bounds.inset(by: safeAreaInsets).insetBy(dx: 12, dy: 0)
+        let maxWidth = max(1, safe.width - 20)
+        let needed = label.sizeThatFits(CGSize(width: maxWidth, height: .greatestFiniteMagnitude))
+        let rect = CaptionLayout.frame(content: CGSize(width: min(maxWidth, ceil(needed.width) + 2) + 20,
+                                                       height: ceil(needed.height) + 10),
+                                       safe: safe, picture: picture?(self) ?? bounds,
+                                       controls: preview ? 0 : controls, elevation: style.elevation, preview: preview)
+        backdrop.frame = rect.integral
+        label.frame = rect.insetBy(dx: 10, dy: 3).integral
         border.frame = label.frame
     }
 }
@@ -136,10 +180,14 @@ struct CaptionPreview: UIViewRepresentable {
 struct NativeSurface: UIViewControllerRepresentable {
     let engine: NativeEngine
     let session: Session
-    final class Coordinator {
+
+    @MainActor final class Coordinator {
         let overlay = CaptionOverlay(frame: .zero)
+        var boundsObservation: NSKeyValueObservation?
     }
+
     func makeCoordinator() -> Coordinator { Coordinator() }
+
     func makeUIViewController(context: Context) -> AVPlayerViewController {
         let controller = AVPlayerViewController()
         controller.player = engine.player
@@ -150,15 +198,27 @@ struct NativeSurface: UIViewControllerRepresentable {
             let overlay = context.coordinator.overlay
             overlay.frame = container.bounds
             overlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            overlay.picture = { [weak controller] view in
+                guard let controller, !controller.videoBounds.isEmpty else { return view.bounds }
+                return view.convert(controller.videoBounds, from: controller.view)
+            }
             container.addSubview(overlay)
+            context.coordinator.boundsObservation = controller.observe(\.videoBounds, options: [.new]) { [weak overlay] _, _ in
+                DispatchQueue.main.async { overlay?.setNeedsLayout() }
+            }
         }
         return controller
     }
+
     func updateUIViewController(_ controller: AVPlayerViewController, context: Context) {
-        controller.videoGravity = session.fill ? .resizeAspectFill : .resizeAspect
+        let gravity: AVLayerVideoGravity = session.fill ? .resizeAspectFill : .resizeAspect
+        if controller.videoGravity != gravity { controller.videoGravity = gravity }
         context.coordinator.overlay.update(session.active, session.prefs.style, session.entry?.order ?? .automatic)
     }
+
     static func dismantleUIViewController(_ controller: AVPlayerViewController, coordinator: Coordinator) {
+        coordinator.boundsObservation?.invalidate()
+        coordinator.overlay.removeFromSuperview()
         controller.player = nil
     }
 }
@@ -166,18 +226,29 @@ struct NativeSurface: UIViewControllerRepresentable {
 struct CompatibleSurface: UIViewRepresentable {
     let engine: CompatibleEngine
     let session: Session
+    let controls: CGFloat
+
     func makeCoordinator() -> CaptionOverlay { CaptionOverlay(frame: .zero) }
+
     func makeUIView(context: Context) -> UIView {
         let host = UIView()
         host.clipsToBounds = true
-        for view in [engine.surface, context.coordinator] {
+        let captions = context.coordinator
+        captions.picture = { [weak engine] view in
+            guard let size = engine?.fittedSize, size.width > 0, size.height > 0 else { return view.bounds }
+            return AVMakeRect(aspectRatio: size, insideRect: view.bounds)
+        }
+        engine.onGeometryChange = { [weak captions] in captions?.setNeedsLayout() }
+        for view in [engine.surface, captions] {
             view.frame = host.bounds
             view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             host.addSubview(view)
         }
         return host
     }
+
     func updateUIView(_ view: UIView, context: Context) {
+        context.coordinator.controls = controls
         context.coordinator.update(session.active, session.prefs.style, session.entry?.order ?? .automatic)
     }
 }
