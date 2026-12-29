@@ -44,6 +44,10 @@ def run(device: str):
                     recorder.terminate()
                     recorder.wait(timeout=5)
                     raise RuntimeError("Simulator did not finish the recording")
+            size = source.stat().st_size if source.exists() else 0
+            print(f"Simulator recording process exited with {recorder.returncode}, captured {size} bytes.", flush=True)
+            if not size:
+                print("Simulator capture produced no media. See the recorder output in recording.log.", flush=True)
             recorder = None
 
         try:
@@ -52,6 +56,7 @@ def run(device: str):
                 sys.stdout.flush()
                 status = phase(line)
                 if status == "start" and recorder is None and not output.exists():
+                    print("Recording the synthetic portrait test.", flush=True)
                     recorder = subprocess.Popen(
                         ["xcrun", "simctl", "io", device, "recordVideo", "--codec=h264", str(source)],
                         stdin=subprocess.DEVNULL, stdout=log, stderr=log,

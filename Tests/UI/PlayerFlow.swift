@@ -53,9 +53,11 @@ final class PlayerFlow: XCTestCase {
     }
 
     @MainActor private func openAdjustments(_ app: XCUIApplication) {
+        XCTAssertTrue(app.buttons["playbackMenu"].waitForExistence(timeout: 4))
         app.buttons["playbackMenu"].tap()
         XCTAssertTrue(app.buttons["播放调节"].waitForExistence(timeout: 4))
         app.buttons["播放调节"].tap()
+        XCTAssertTrue(app.navigationBars["播放调节"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.sliders["brightness"].waitForExistence(timeout: 5))
     }
 
@@ -168,6 +170,7 @@ final class PlayerFlow: XCTestCase {
         XCTAssertTrue(app.navigationBars["同步和样式"].waitForExistence(timeout: 5))
         capture("ui.caption-settings")
         app.buttons["完成"].tap()
+        XCTAssertTrue(app.navigationBars["同步和样式"].waitForNonExistence(timeout: 4))
         openAdjustments(app)
         capture("ui.adjustments")
         app.buttons["完成"].tap()

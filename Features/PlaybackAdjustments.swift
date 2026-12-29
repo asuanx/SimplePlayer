@@ -37,7 +37,6 @@ struct PlaybackAdjustments: View {
     let session: Session
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var textSize
-    @State private var start: Double?
 
     var body: some View {
         NavigationStack {
@@ -45,9 +44,9 @@ struct PlaybackAdjustments: View {
                 VStack(spacing: 16) {
                     HStack(spacing: 0) {
                         TenSecondJump(session: session, forward: false, inSheet: true)
-                        time(session.position, forward: false)
+                        AdjustmentTime(session: session, forward: false)
                         Text("/").foregroundStyle(.secondary).accessibilityHidden(true)
-                        time(session.duration, forward: true)
+                        AdjustmentTime(session: session, forward: true)
                         TenSecondJump(session: session, forward: true, inSheet: true)
                     }
                     .buttonStyle(.plain)
@@ -91,7 +90,17 @@ struct PlaybackAdjustments: View {
         #endif
     }
 
-    private func time(_ value: Int, forward: Bool) -> some View {
+}
+
+// The position clock changes continuously. Keep the sheet and native slider
+// stable by confining that observation to this readout.
+private struct AdjustmentTime: View {
+    let session: Session
+    let forward: Bool
+    @State private var start: Double?
+
+    var body: some View {
+        let value = forward ? session.duration : session.position
         Text(playbackTime(value))
             .foregroundStyle(forward ? .secondary : .primary)
             .frame(maxWidth: .infinity, minHeight: 48)

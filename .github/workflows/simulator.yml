@@ -25,6 +25,13 @@ jobs:
     timeout-minutes: 20
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      REPORT_FILES: |
+        out/*.log
+        out/screenshots/*.json
+        out/screenshots/*.png
+        out/screenshots/*.txt
+        out/layouts/*.png
+        out/portrait-session.mp4
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -36,16 +43,24 @@ jobs:
         run: bash Scripts/display-check.sh
       - if: always()
         run: bash Scripts/device-build.sh
-      - if: always()
+      - name: Save simulator evidence
+        id: upload_result
+        if: always()
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: simulator-results
-          path: |
-            out/*.log
-            out/screenshots/*.json
-            out/screenshots/*.png
-            out/screenshots/*.txt
-            out/layouts/*.png
-            out/portrait-session.mp4
+          path: ${{ env.REPORT_FILES }}
           retention-days: 2
-          if-no-files-found: warn
+          if-no-files-found: error
+      - name: Back off after a failed transfer
+        if: ${{ !cancelled() && steps.upload_result.outcome == 'failure' }}
+        run: sleep 15
+      - name: Retry the same evidence without rebuilding
+        if: ${{ !cancelled() && steps.upload_result.outcome == 'failure' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: simulator-results-retry
+          path: ${{ env.REPORT_FILES }}
+          retention-days: 2
+          if-no-files-found: error

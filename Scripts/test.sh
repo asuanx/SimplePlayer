@@ -15,10 +15,6 @@ boot_pid=$!
 report="out/Tests-$(date +%s).xcresult"
 export_screens() {
     wait "$boot_pid" || true
-    if [[ -n "${GITHUB_ACTIONS:-}" ]]; then
-        xcrun simctl spawn "$device" log show --last 15m --style compact \
-            --predicate 'subsystem == "local.simpleplayer.ui-tests"' > out/transport.log || true
-    fi
     if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
         xcrun simctl shutdown "$device" || true
     fi

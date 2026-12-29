@@ -289,7 +289,9 @@ import Observation
         record.duration = duration
         record.updated = Date()
         record.finished = phase == .ended
-        entry = record
+        // Progress has its own observable clock. Saving it must not replace
+        // the metadata that drives the open title and action menus.
+        source = record
         lastSave = record.updated
         if prefs.history { library.save(record) }
     }

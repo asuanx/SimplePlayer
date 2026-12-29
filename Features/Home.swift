@@ -72,6 +72,7 @@ struct Home: View {
     let session: Session
     let privacy: Privacy
     @Binding var showing: Bool
+    @Environment(\.dynamicTypeSize) private var textSize
     @State private var picker: Pick?
     @State private var settings = false
     @State private var confirm = false
@@ -95,7 +96,9 @@ struct Home: View {
                                 .foregroundStyle(.tint)
                         }
                     } description: {
-                        Text("从「文件」打开，随时添加字幕。")
+                        Text(textSize.isAccessibilitySize ? "可添加字幕" : "从「文件」打开，随时添加字幕。")
+                            .lineLimit(nil)
+                            .fixedSize(horizontal: false, vertical: true)
                     } actions: {
                         Button("选择视频") { picker = .video }
                             .buttonStyle(.borderedProminent).controlSize(.large)

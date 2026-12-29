@@ -1,8 +1,5 @@
 import SwiftUI
 import AVFoundation
-#if DEBUG && targetEnvironment(simulator)
-import OSLog
-#endif
 
 /// Attach recognizers to our own decoder host, never to an AVKit view or a
 /// transparent hit target. Transport buttons and the slider are siblings.
@@ -27,9 +24,6 @@ struct CompatibleSurface: UIViewRepresentable {
 
         func install(on host: UIControl) {
             host.addTarget(self, action: #selector(singleTap), for: .touchUpInside)
-            #if DEBUG && targetEnvironment(simulator)
-            host.addTarget(self, action: #selector(touchBegan), for: .touchDown)
-            #endif
             pair.numberOfTapsRequired = 2
             // A recognized double tap cancels the control's pending touch-up.
             pair.delaysTouchesEnded = true
@@ -46,23 +40,10 @@ struct CompatibleSurface: UIViewRepresentable {
             pan.isEnabled = enhanced || owner.expanded
         }
 
-        #if DEBUG && targetEnvironment(simulator)
-        private let logger = Logger(subsystem: "local.simpleplayer.ui-tests", category: "transport")
-        @objc private func touchBegan() { logger.notice("Video touch began") }
-        #endif
-
-        @objc private func singleTap() {
-            #if DEBUG && targetEnvironment(simulator)
-            logger.notice("Video single tap")
-            #endif
-            owner.tapped()
-        }
+        @objc private func singleTap() { owner.tapped() }
 
         @objc private func doubleTap(_ gesture: UITapGestureRecognizer) {
             guard let host = gesture.view else { return }
-            #if DEBUG && targetEnvironment(simulator)
-            logger.notice("Video double tap")
-            #endif
             let delta = gesture.location(in: host).x < host.bounds.midX ? -10000 : 10000
             owner.session.seek(owner.session.position + delta)
             owner.activity()
