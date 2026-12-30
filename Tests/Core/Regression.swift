@@ -113,6 +113,18 @@ struct Regression {
             }
         }
         try check(CaptionLayout.frame(content: .zero, safe: .zero, picture: .zero, controls: 0, elevation: 0) == .zero)
+        let small = CGRect(x: 12, y: 0, width: 351, height: 593)
+        let box = CGRect(x: 0, y: 191, width: 375, height: 211)
+        let room = CaptionLayout.spaceBelow(picture: box, safe: small, controls: 66)
+        try check(room > 105 && room < 111)
+        try check(CaptionLayout.spaceBelow(picture: small, safe: small, controls: 66) == 0)
+        try check(CaptionLayout.spaceBelow(picture: .zero, safe: small, controls: 0) == 0)
+        let fit = CaptionLayout.fittedSize(preferred: 36, base: 20, available: room) { $0 > 28 ? 180 : 82 }
+        try check(fit <= 28 && fit >= 27.5)
+        try check(CaptionLayout.fittedSize(preferred: 36, base: 20, available: 0) { _ in 190 } == 36)
+        try check(CaptionLayout.fittedSize(preferred: 36, base: 20, available: room) { _ in 190 } == 36)
+        try check(CaptionLayout.fittedSize(preferred: 24, base: 20, available: room) { _ in 80 } == 24)
+        try check(CaptionLayout.fittedSize(preferred: 22, base: 24, available: room) { _ in 80 } == 22)
         try check(playbackTime(-50) == "0:00")
         try check(playbackTime(61999) == "1:01")
         try check(playbackTime(3600000) == "01:00:00")

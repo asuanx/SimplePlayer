@@ -1,4 +1,4 @@
-"""Opt-in, bounded recording of one synthetic UI test on a hosted Mac."""
+"""Opt-in recording of allowlisted synthetic UI tests on a hosted Mac."""
 import os
 from pathlib import Path
 import signal
@@ -7,33 +7,52 @@ import sys
 import tempfile
 import uuid
 
-CASE = "Test Case '-[SimplePlayerUITests.PlayerFlow testPortraitScenery]'"
-LIMIT = 32 * 1024 * 1024
+CASES = {
+    "testPortraitScenery": "portrait-session",
+    "testNative": "clock-mp4",
+    "testCompatible": "clock-mkv",
+}
 
 
 def phase(line: str):
-    if not line.startswith(CASE):
-        return None
-    if line.startswith(CASE + " started."):
-        return "start"
-    if line.startswith(CASE + " passed ("):
-        return "passed"
-    return "stop"
+    for case, stem in CASES.items():
+        prefix = f"Test Case '-[SimplePlayerUITests.PlayerFlow {case}]'"
+        if line.startswith(prefix):
+            if line.startswith(prefix + " started."):
+                return stem, "start"
+            if line.startswith(prefix + " passed ("):
+                return stem, "passed"
+            return stem, "stop"
+    return None
+
+
+def export(source, stem):
+    if not source.is_file() or not source.stat().st_size:
+        raise RuntimeError(f"No media for {stem}. See recording.log")
+    output = Path("out") / (stem + ".mp4")
+    limit = (32 if stem == "portrait-session" else 12) * 1024 * 1024
+    if source.stat().st_size > limit:
+        compact = source.with_suffix(".compact.mp4")
+        subprocess.run(["xcrun", "swift", "Scripts/export-recording.swift",
+                        str(source), str(compact), str(limit)], check=True, timeout=90)
+        source = compact
+    if not 0 < source.stat().st_size <= limit:
+        raise RuntimeError(f"Invalid capture size for {stem}")
+    source.replace(output)
 
 
 def run(device: str):
     if os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("GITHUB_EVENT_NAME") != "workflow_dispatch":
         raise SystemExit("Recording is restricted to manually dispatched synthetic CI tests.")
     uuid.UUID(device)
-    output = Path("out/portrait-session.mp4")
-    if output.exists():
+    if any((Path("out") / (name + ".mp4")).exists() for name in CASES.values()):
         raise SystemExit("Refusing to replace an existing recording.")
     recorder = None
+    active = None
+    passed = {}
     with tempfile.TemporaryDirectory(dir="out") as tmp, Path("out/recording.log").open("wb") as log:
-        source = Path(tmp) / "capture.mp4"
-
-        def finish():
-            nonlocal recorder
+        def finish(success=False):
+            nonlocal recorder, active
             if recorder is None:
                 return
             if recorder.poll() is None:
@@ -44,31 +63,38 @@ def run(device: str):
                     recorder.terminate()
                     recorder.wait(timeout=5)
                     raise RuntimeError("Simulator did not finish the recording")
+            source = Path(tmp) / (active + ".mp4")
             size = source.stat().st_size if source.exists() else 0
-            print(f"Simulator recording process exited with {recorder.returncode}, captured {size} bytes.", flush=True)
-            if not size:
-                print("Simulator capture produced no media. See the recorder output in recording.log.", flush=True)
-            recorder = None
+            print(f"Simulator recording {active}: exit {recorder.returncode}, {size} bytes.", flush=True)
+            if success and recorder.returncode == 0 and size:
+                passed[active] = source
+            recorder = active = None
 
         try:
             for line in sys.stdin:
                 sys.stdout.write(line)
                 sys.stdout.flush()
-                status = phase(line)
-                if status == "start" and recorder is None and not output.exists():
-                    print("Recording the synthetic portrait test.", flush=True)
+                if not line.startswith("Test Case '"):
+                    continue
+                event = phase(line)
+                if recorder is not None:
+                    finish(event == (active, "passed"))
+                if event and event[1] == "start" and event[0] not in passed:
+                    active = event[0]
+                    print(f"Recording the synthetic {active} test.", flush=True)
                     recorder = subprocess.Popen(
-                        ["xcrun", "simctl", "io", device, "recordVideo", "--codec=h264", str(source)],
+                        ["xcrun", "simctl", "io", device, "recordVideo", "--codec=h264",
+                         str(Path(tmp) / (active + ".mp4"))],
                         stdin=subprocess.DEVNULL, stdout=log, stderr=log,
                     )
-                elif recorder is not None and (status or line.startswith("Test Case '")):
-                    finish()
-                    if status == "passed" and source.is_file() and 0 < source.stat().st_size <= LIMIT:
-                        source.replace(output)
         finally:
             finish()
-    if not output.exists():
-        raise SystemExit("No complete recording under the artifact limit. Check recording.log.")
+        # Conversion is deferred so recording or Xcode output never stalls
+        # while a new test starts. Raw files stay outside the artifact paths.
+        for name, source in passed.items():
+            export(source, name)
+        if set(passed) != set(CASES.values()):
+            raise SystemExit("Missing a complete recording. Check test results and recording.log.")
 
 
 if __name__ == "__main__":

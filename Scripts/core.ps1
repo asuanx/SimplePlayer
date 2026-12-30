@@ -12,6 +12,8 @@ swiftc -swift-version 5 Subtitles/Decoder.swift Subtitles/Parser.swift Subtitles
 if ($LASTEXITCODE) { throw 'Swift compilation failed' }
 & .build/core.exe
 if ($LASTEXITCODE) { throw 'Regression failed' }
+swiftc -frontend -parse Scripts/export-recording.swift
+if ($LASTEXITCODE) { throw 'Recording utility parse failed' }
 $files = Get-ChildItem -Recurse App,Features,Playback,Storage,Subtitles,Tests -Filter '*.swift'
 swiftc -frontend -parse $files.FullName
 if ($LASTEXITCODE) { throw 'Swift parse failed' }

@@ -12,11 +12,15 @@ import sys
 import tempfile
 import zipfile
 from install import generate
-from capture import CASE, phase
-assert phase(CASE + " started.\n") == "start"
-assert phase(CASE + " passed (27.283 seconds).\n") == "passed"
-assert phase(CASE + " failed (1.0 seconds).\n") == "stop"
+from capture import CASES, phase
+for case, stem in CASES.items():
+    prefix = f"Test Case '-[SimplePlayerUITests.PlayerFlow {case}]'"
+    assert phase(prefix + " started.\n") == (stem, "start")
+    assert phase(prefix + " passed (27.283 seconds).\n") == (stem, "passed")
+    assert phase(prefix + " failed (1.0 seconds).\n") == (stem, "stop")
 assert phase("Test Case '-[SimplePlayerUITests.PlayerFlow testSubtitlePickerCancellation]' started.") is None
+assert phase("Test Case '-[SimplePlayerUITests.PlayerFlow testNativeScenery]' started.") is None
+assert len(set(CASES.values())) == 3
 from simulator import compact, select
 assert compact([{"isAvailable": True, "version": "27.2", "identifier": "test.iOS-27",
                  "supportedDeviceTypes": [{"name": "iPhone 17", "identifier": "large"},

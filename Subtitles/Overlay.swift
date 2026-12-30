@@ -24,6 +24,11 @@ final class CaptionOverlay: UIView {
     private let border = OutlineLabel()
     private let backdrop = UIView()
     private var values: [Cue] = []
+    private var fittingArea: CGSize?
+    private var renderedSize: CGFloat = 0
+    private var preferredSize: CGFloat {
+        min(68, UIFontMetrics.default.scaledValue(for: CGFloat(style.size), compatibleWith: traitCollection))
+    }
     private var style = CaptionStyle()
     private var order = LineOrder.automatic
     private static let han = try? NSRegularExpression(pattern: #"\p{Han}+"#)
@@ -104,12 +109,17 @@ final class CaptionOverlay: UIView {
     }
 
     private func render() {
+        fittingArea = nil
+        drawCaption(at: preferredSize)
+        setNeedsLayout()
+    }
+
+    private func text(at size: CGFloat) -> NSAttributedString {
         let output = NSMutableAttributedString(string: "")
         let paragraph = NSMutableParagraphStyle()
         paragraph.alignment = .center
         paragraph.paragraphSpacing = CGFloat(style.spacing)
         paragraph.lineBreakMode = .byWordWrapping
-        let size = min(CGFloat(68), UIFontMetrics.default.scaledValue(for: CGFloat(style.size)))
         for cue in values {
             let lines = cue.displayed(style.mode, order: order).components(separatedBy: "\n")
             let chinese = lines.map { $0.range(of: #"\p{Han}"#, options: .regularExpression) != nil }
@@ -124,6 +134,12 @@ final class CaptionOverlay: UIView {
                 output.append(line)
             }
         }
+        return output
+    }
+
+    private func drawCaption(at size: CGFloat) {
+        renderedSize = size
+        let output = text(at: size)
         // Keep a clean foreground for thin CJK stems. Use each run's real
         // point size to give both languages the same optical stroke width.
         let stroke = NSMutableAttributedString(attributedString: output)
@@ -141,7 +157,6 @@ final class CaptionOverlay: UIView {
         backdrop.isHidden = output.length == 0
         let alpha = traitCollection.accessibilityContrast == .high ? max(style.opacity, 0.65) : style.opacity
         backdrop.backgroundColor = UIColor.black.withAlphaComponent(CGFloat(alpha))
-        setNeedsLayout()
     }
 
     func previewHeight(for width: CGFloat) -> CGFloat {
@@ -160,10 +175,27 @@ final class CaptionOverlay: UIView {
         guard !label.isHidden, !bounds.isEmpty else { return }
         let safe = bounds.inset(by: safeAreaInsets).insetBy(dx: 12, dy: 0)
         let maxWidth = max(1, safe.width - 20)
-        let needed = label.sizeThatFits(CGSize(width: maxWidth, height: .greatestFiniteMagnitude))
+        let image = picture?(self) ?? bounds
+        let constraint = CGSize(width: maxWidth, height: .greatestFiniteMagnitude)
+        let space = preview || style.elevation > 0 ? 0 :
+            CaptionLayout.spaceBelow(picture: image, safe: safe, controls: controls)
+        let area = CGSize(width: maxWidth, height: space)
+        if fittingArea != area {
+            fittingArea = area
+            let size = CaptionLayout.fittedSize(preferred: preferredSize, base: CGFloat(style.size),
+                                                available: space) { pointSize in
+                if pointSize == renderedSize { return ceil(label.sizeThatFits(constraint).height) + 10 }
+                let probe = UILabel()
+                probe.numberOfLines = 0
+                probe.attributedText = text(at: pointSize)
+                return ceil(probe.sizeThatFits(constraint).height) + 10
+            }
+            if size != renderedSize { drawCaption(at: size) }
+        }
+        let needed = label.sizeThatFits(constraint)
         let rect = CaptionLayout.frame(content: CGSize(width: min(maxWidth, ceil(needed.width) + 2) + 20,
                                                        height: ceil(needed.height) + 10),
-                                       safe: safe, picture: picture?(self) ?? bounds,
+                                       safe: safe, picture: image,
                                        controls: preview ? 0 : controls, elevation: style.elevation, preview: preview)
         backdrop.frame = rect.integral
         label.frame = rect.insetBy(dx: 10, dy: 3).integral

@@ -26,27 +26,36 @@ final class PlayerFlow: XCTestCase {
         XCTAssertTrue(app.navigationBars["播放器"].waitForExistence(timeout: 5))
     }
 
-    @MainActor func testNative() { exercise("av.mp4") }
-    @MainActor func testCompatible() { exercise("av.mkv", force: true) }
+    @MainActor func testNative() { exercise("av.mp4", continuous: true) }
+    @MainActor func testCompatible() { exercise("av.mkv", force: true, continuous: true) }
     @MainActor func testHEVC() { exercise("hevc.mov") }
     @MainActor func testAVI() { exercise("legacy.avi") }
 
-    @MainActor private func exercise(_ name: String, force: Bool = false) {
+    @MainActor private func exercise(_ name: String, force: Bool = false, continuous: Bool = false) {
         let app = launch(name, force: force)
         let first = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "中文字幕测试")).firstMatch
         XCTAssertTrue(first.waitForExistence(timeout: 20))
         XCTAssertTrue(first.label.contains("TEST 123"))
         capture(name + "-intro")
-        // Use the stable adjustment sheet. A single 10 s jump leaves enough
-        // room for slower CI animations before the short 29.000–31.180 cue.
-        openAdjustments(app)
-        let forward = app.buttons["adjustForward10"]
-        XCTAssertTrue(forward.waitForExistence(timeout: 5))
-        forward.tap()
-        app.buttons["完成"].tap()
+        if continuous {
+            // Keep the complete clock unobstructed, including the silent gap.
+            XCTAssertTrue(first.waitForNonExistence(timeout: 21))
+            XCTAssertFalse(app.staticTexts["caption"].exists)
+        } else {
+            openAdjustments(app)
+            let forward = app.buttons["adjustForward10"]
+            XCTAssertTrue(forward.waitForExistence(timeout: 5))
+            forward.tap()
+            app.buttons["完成"].tap()
+        }
         let later = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "你忘了今天是什么日子吗？")).firstMatch
         XCTAssertTrue(later.waitForExistence(timeout: 33))
         capture(name + "-29")
+        if continuous {
+            XCTAssertTrue(later.waitForNonExistence(timeout: 7))
+            XCTAssertFalse(app.staticTexts["caption"].exists)
+            return
+        }
         app.buttons["captionsMenu"].tap()
         app.buttons["关闭字幕"].tap()
         XCTAssertFalse(later.exists)
@@ -123,6 +132,9 @@ final class PlayerFlow: XCTestCase {
         try await Task.sleep(for: .seconds(4))
         XCTAssertFalse(app.otherElements["captionReceipt"].exists)
         XCTAssertFalse(app.sliders["brightness"].exists)
+        let textFrame = app.staticTexts["caption"].frame
+        XCTAssertGreaterThan(textFrame.minY, app.frame.midY + app.frame.width * 9 / 32)
+        XCTAssertLessThan(textFrame.maxY, app.frame.maxY - 42)
         capture("ui.wide")
         tapPicture(app)
         try await Task.sleep(for: .milliseconds(600))

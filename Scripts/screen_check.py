@@ -34,15 +34,13 @@ def measure(folder, stem):
     white = sum(value > 0.70 for value in lights[:start] + lights[end:]) / height
     print(f"{stem:<18} picture height {coverage:>6.1%}   bright outside bands {white:>6.1%}")
     assert white < 0.02, f"Unexpected bright panel in {stem}"
-    if stem in {"wide", "reference", "compat-controls"}:
+    if stem in {"wide", "reference", "compat-controls", "compact-wide"}:
         # A 16:9 picture should fill the width in portrait. Both subtitle
         # lines must be visible only after the lower picture edge.
         assert height > width and abs((end - start) / width - 9 / 16) < 0.05, stem
         region = lights[end + 1:end + int(0.20 * height)]
         ink = [i for i, value in enumerate(region) if value > 0.028]
         assert ink and min(ink) >= 4 and max(ink) - min(ink) >= 18, f"Missing bilingual text below picture in {stem}"
-    elif stem == "compact-wide":
-        assert height > width and 0.24 < coverage < 0.5, f"Wrong small display scene in {stem}"
     elif stem in {"portrait", "fill", "compact-portrait"}:
         assert height > width and coverage > 0.70, f"Incomplete portrait picture in {stem}"
     elif stem in {"native-fullscreen", "compat-clean"}:

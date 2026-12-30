@@ -3,20 +3,49 @@ import Foundation
 /// Both renderers supply their actual visible picture in local coordinates.
 /// The default is below a wide picture when both lines fit in the letterbox.
 enum CaptionLayout {
+    private static func bottomLimit(safe: CGRect, controls: CGFloat) -> CGFloat {
+        let inset = min(8, safe.height * 0.05)
+        return safe.maxY - max(inset, min(controls, safe.height * 0.32))
+    }
+
+    private static func below(_ visible: CGRect, in safe: CGRect) -> CGFloat {
+        visible.maxY + min(22, max(12, safe.height * 0.025))
+    }
+
+    static func spaceBelow(picture: CGRect, safe: CGRect, controls: CGFloat) -> CGFloat {
+        let visible = picture.intersection(safe)
+        guard !visible.isNull, !visible.isEmpty else { return 0 }
+        return max(0, bottomLimit(safe: safe, controls: controls) - below(visible, in: safe))
+    }
+
+    // Fit only the extra Dynamic Type scaling. Keep the user's chosen font
+    // size as a floor, and the full scale if the whole cue cannot fit below.
+    static func fittedSize(preferred: CGFloat, base: CGFloat, available: CGFloat,
+                           height: (CGFloat) -> CGFloat) -> CGFloat {
+        guard available > 0, preferred > base, height(preferred) > available,
+              height(base) <= available else { return preferred }
+        var low = base, high = preferred
+        while high - low > 0.5 {
+            let mid = (high + low) / 2
+            if height(mid) <= available { low = mid } else { high = mid }
+        }
+        return low
+    }
+
     static func frame(content: CGSize, safe: CGRect, picture: CGRect, controls: CGFloat,
                       elevation: Double, preview: Bool = false) -> CGRect {
         guard safe.width > 0, safe.height > 0 else { return .zero }
         let inset = min(8, safe.height * 0.05)
         let top = safe.minY + inset
-        let bottom = safe.maxY - max(inset, min(controls, safe.height * 0.32))
+        let bottom = bottomLimit(safe: safe, controls: controls)
         let height = min(ceil(content.height), max(0, bottom - top))
         let width = min(ceil(content.width), safe.width)
         let visible = picture.intersection(safe)
         var y = bottom - height
         if !preview && !visible.isNull && visible.height > 0 {
-            let gap = min(22, max(12, safe.height * 0.025))
-            if visible.maxY + gap + height <= bottom {
-                y = visible.maxY + gap
+            let start = below(visible, in: safe)
+            if start + height <= bottom {
+                y = start
             } else {
                 let inside = visible.maxY - min(22, visible.height * 0.06)
                 y = min(inside, bottom) - height

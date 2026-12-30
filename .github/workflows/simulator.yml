@@ -10,7 +10,7 @@ on:
         type: boolean
         default: false
       record_ui:
-        description: "只录制竖片字幕与播放调节测试"
+        description: "录制竖片操作及 MP4、MKV 合成计时片"
         type: boolean
         default: false
 permissions:
@@ -32,6 +32,8 @@ jobs:
         out/screenshots/*.txt
         out/layouts/*.png
         out/portrait-session.mp4
+        out/clock-mp4.mp4
+        out/clock-mkv.mp4
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
