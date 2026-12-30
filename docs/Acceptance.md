@@ -2,9 +2,23 @@
 
 执行 Scripts/check.ps1、Scripts/test.sh，真机安装流程见 [Build.md](Build.md)。下表区分 Windows 逻辑、iPhone 模拟器和实机。各文件路径相对仓库根目录。
 
+## 2026-12-30 iOS 复测
+
+[首轮 b0fcb96](https://github.com/asuanx/SimplePlayer/actions/runs/52702771660) 达到 18 分钟上限，界面测试未完成。7 项界面用例在启动应用时失败，原生全屏用例未定位到入口。无签名 iPhone Release 构建和 17 项核心与集成测试通过。
+
+[复测 639a686](https://github.com/asuanx/SimplePlayer/actions/runs/52707554087) 只修改工作流时限和说明，应用和测试代码不变。iPhone 17 模拟器执行 35 项，通过 32 项。模拟器步骤返回 65，任务达到 30 分钟上限，GitHub 最终标记为取消。详见 [XCTest 与 Release 结果](Evidence/52707554087/xcode.log)。本轮未通过整体验收。
+
+|编号|本次证据与结果|
+|---|---|
+|B01、F01、H01、S01–S04|无签名 iPhone arm64 Release 编译、链接与资源检查通过。核心和集成测试 17/17 通过，含副本管理、重选后重试、编码记忆、连续定位。未签名、未安装。|
+|U01、U02、P02|界面测试 15/18 通过，首轮启动及原生全屏错误未复现。testCompatibleScrubAndGesture 在 PlayerFlow.swift 第 307 行等待播放按钮时失败，失败时控件已不可见，尚未执行拖动和双击。|
+|A01、A04|testReference 在第 137 行未找到字幕。日志显示启动后第 260.86 秒才开始查找，样片仅 35 秒。独立 MP4 用例通过。AVI 开场截图显示双语和 0:00，但画面为黑色，check_captures.py 未识别到时间码。另查 AVI 问句帧与暂停定位五步均通过。未确定首帧延迟原因。|
+|F02|testSubtitlePickerCancellation 在第 330 行未找到取消或关闭按钮。失败时可访问性层级已有系统最近项目页，未验证取消后保留旧字幕。|
+|U03、P03、L01、B02、A02、A03、A05|本轮未执行小屏附加任务、真机测试、签名安装、个人原件或逐帧录屏测量。下方旧版结论仅对应各自提交。|
+
 ## 2026-12-30 本地复核
 
-基于 b1651d5 的未提交改动。Windows 用 `pwsh -File Scripts/check.ps1` 和 `pwsh -File Scripts/stress-check.ps1` 复测。下方云端记录仅对应旧提交。
+本次本地复核对应应用提交 b0fcb96。Windows 用 `pwsh -File Scripts/check.ps1` 和 `pwsh -File Scripts/stress-check.ps1` 复测。后续 iOS 结果见上表。
 
 |编号|本次检查与结果|尚待验证|
 |---|---|---|
@@ -17,8 +31,6 @@
 ## 历史云端回归
 
 [第 17 轮，应用提交 bcf440c](https://github.com/asuanx/SimplePlayer/actions/runs/52666304631) 运行 16 分 12 秒，全部步骤通过。iPhone 17 模拟器 [13 项核心与集成测试、18 项界面测试](Evidence/52666304631/xcode.log) 全部通过。iPhone SE 第三代在深色、大字与增强对比度下 [复测 3 项](Evidence/52666304631/display.log) 全部通过。无签名 Release 通过 iPhone arm64 编译、链接、字体、框架及测试数据隔离检查。保留 MPVolumeView.showsRouteButton 弃用与无 AppIntents 依赖的元数据提示。
-
-> 本次本地审查与增强改动（修复字幕解析/编码重选/双语识别、播放状态机与亮度同步、隐私遮罩复用、描边浮点精度，以及新增本机副本删除与占用显示、首页记录进度条与长按操作、失败页原因与重试、定时停止、从头播放、字幕全文搜索跳转、快捷偏移微调与兼容双击反馈）已通过 Windows 离线全量逻辑、语法、资源与媒体检查（`Scripts/check.ps1`），尚未重新在 macOS / Xcode 模拟器或真机运行构建与 UI 回归，需在下次 macOS / CI 运行后更新上述云端实测记录。
 
 用 `python -X utf8 Scripts/check_captures.py docs/Evidence/52666304631` [独立读取 13 张原图](Evidence/52666304631/captures.log)。AVI 暂停在 [3.133 秒](Evidence/52666304631/avi-paused.png)，前进到 [13.117 秒](Evidence/52666304631/avi-forward.png)，后退到 [3.117 秒](Evidence/52666304631/avi-back.png)，拖动并等待四秒后为 [20.200 秒](Evidence/52666304631/avi-scrub.png)，继续播放到 [26.733 秒](Evidence/52666304631/avi-resumed.png)。五次画面与界面读秒相符，前三张显示双语，后两张无对白。暂停三秒后跳回旧读数的问题已修复。
 
