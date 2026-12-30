@@ -61,10 +61,14 @@ final class PlayerFlow: XCTestCase {
             capture("ui.reference")
         }
         // Let all four fixtures play through the entire blank interval (15.0–29.0 s).
-        // Pause quietly through most of the blank gap so accessibility queries
-        // don't churn the decoder, then use waitForExistence (existsNoRetry) for cue 2.
+        // When we observe cue 1 actually end (~15.0–16.0 s), sleep cleanly until just before
+        // cue 2 (29.000–31.180 s) so waitForExistence hits on its first poll without
+        // repeated failed-poll debug-description stalls.
+        let blankWaitStart = Date()
         XCTAssertTrue(caption.waitForNonExistence(timeout: 28))
-        Thread.sleep(forTimeInterval: 10.5)
+        if Date().timeIntervalSince(blankWaitStart) >= 1.5 {
+            Thread.sleep(forTimeInterval: 12.8)
+        }
         XCTAssertTrue(later.waitForExistence(timeout: 36))
         capture(name + "-29")
         XCTAssertTrue(caption.waitForNonExistence(timeout: 7))
@@ -74,10 +78,7 @@ final class PlayerFlow: XCTestCase {
         let timeline = app.sliders["compatTimeline"]
         if !timeline.exists {
             tapPicture(app)
-            Thread.sleep(forTimeInterval: 0.4)
-            if !timeline.exists {
-                XCTAssertTrue(timeline.waitForExistence(timeout: 4))
-            }
+            XCTAssertTrue(timeline.waitForExistence(timeout: 5))
         }
         return timeline
     }
@@ -85,17 +86,13 @@ final class PlayerFlow: XCTestCase {
     @MainActor private func revealFreshCompatibleControls(_ app: XCUIApplication) -> XCUIElement {
         let timeline = app.sliders["compatTimeline"]
         if timeline.exists {
-            tapPicture(app)
-            Thread.sleep(forTimeInterval: 0.4)
-            if timeline.exists && !timeline.waitForNonExistence(timeout: 1.5) {
-                // Controls may have auto-hidden just before the tap and been freshly revealed.
-                return timeline
-            }
+            // Let existing controls auto-hide instead of tapping to hide, which can race
+            // with auto-hide and double-toggle the freshly revealed controls off.
+            _ = timeline.waitForNonExistence(timeout: 6)
         }
-        tapPicture(app)
-        Thread.sleep(forTimeInterval: 0.4)
         if !timeline.exists {
-            XCTAssertTrue(timeline.waitForExistence(timeout: 4))
+            tapPicture(app)
+            XCTAssertTrue(timeline.waitForExistence(timeout: 5))
         }
         return timeline
     }
@@ -473,7 +470,9 @@ final class PlayerFlow: XCTestCase {
         // Verify landscape settings open inside the right half-screen split drawer,
         // keeping the full video and subtitle visible on the leading half.
         _ = revealFreshCompatibleControls(app)
-        app.buttons["captionsMenu"].tap()
+        let captionsMenu = app.buttons["captionsMenu"]
+        if !captionsMenu.exists { XCTAssertTrue(captionsMenu.waitForExistence(timeout: 4)) }
+        captionsMenu.tap()
         let syncItem = app.buttons["同步和样式"]
         if !syncItem.exists { XCTAssertTrue(syncItem.waitForExistence(timeout: 4)) }
         syncItem.tap()
