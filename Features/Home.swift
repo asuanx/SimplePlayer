@@ -157,6 +157,12 @@ struct Home: View {
                         Button("选择视频") { picker = .video }
                             .buttonStyle(.borderedProminent).controlSize(.large)
                             .accessibilityIdentifier("chooseVideo")
+                        #if DEBUG && targetEnvironment(simulator)
+                        if ProcessInfo.processInfo.environment["SYNTHETIC_VIDEO"] != nil && !launchedFixture {
+                            Button("打开合成样片") { launchFixture() }
+                                .accessibilityIdentifier("openFixture")
+                        }
+                        #endif
                     }
                 } else {
                     List {
@@ -209,9 +215,6 @@ struct Home: View {
             .alert("记录保存失败", isPresented: Binding(get: { session.library.failed }, set: { session.library.failed = $0 })) {
                 Button("了解", role: .cancel) { session.library.failed = false }
             } message: { Text("请检查存储空间，重新打开播放器后重试。") }
-            #if DEBUG && targetEnvironment(simulator)
-            .task { launchFixture() }
-            #endif
         }
     }
 

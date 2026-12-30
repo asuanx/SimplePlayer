@@ -2,6 +2,10 @@
 
 执行 Scripts/check.ps1、Scripts/test.sh，真机安装流程见 [Build.md](Build.md)。下表区分 Windows 逻辑、iPhone 模拟器和实机。各文件路径相对仓库根目录。
 
+## 首帧与交互复测
+
+P02、F02、A01、A04 新增首帧状态回归，兼容播放控件重新唤起后验证暂停，选取器支持下拉取消。Windows 核心断言 1,638 项通过。模拟器需复查 AVI 开场画面、暂停定位、字幕参考图、兼容双击和选取器取消。
+
 ## 2026-12-30 iOS 复测
 
 [首轮 b0fcb96](https://github.com/asuanx/SimplePlayer/actions/runs/52702771660) 达到 18 分钟上限，界面测试未完成。7 项界面用例在启动应用时失败，原生全屏用例未定位到入口。无签名 iPhone Release 构建和 17 项核心与集成测试通过。

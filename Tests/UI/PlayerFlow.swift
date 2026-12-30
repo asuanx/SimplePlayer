@@ -11,6 +11,12 @@ final class PlayerFlow: XCTestCase {
         app.launchEnvironment["SYNTHETIC_VIDEO"] = name
         app.launchEnvironment["FORCE_VLC"] = force ? "1" : "0"
         app.launch()
+        if name != nil {
+            // Start the timed fixture only after XCTest has attached to the app.
+            let open = app.buttons["openFixture"]
+            XCTAssertTrue(open.waitForExistence(timeout: 12))
+            open.tap()
+        }
         return app
     }
 
@@ -54,10 +60,7 @@ final class PlayerFlow: XCTestCase {
         // Assert the real media position, independently of the caption timer.
         let app = launch("legacy.avi")
         XCTAssertTrue(app.staticTexts["caption"].waitForExistence(timeout: 18))
-        let toggle = app.buttons["compatPlay"]
-        if !toggle.exists { tapPicture(app) }
-        XCTAssertTrue(toggle.waitForExistence(timeout: 4))
-        toggle.tap()
+        let toggle = pauseCompatible(app)
         let timeline = app.sliders["compatTimeline"]
         XCTAssertTrue(timeline.waitForExistence(timeout: 5))
         // Read the same elapsed time that the slider reports to VoiceOver.
@@ -120,7 +123,6 @@ final class PlayerFlow: XCTestCase {
     }
 
     @MainActor private func scene(_ name: String, force: Bool = false) -> XCUIApplication {
-        XCUIDevice.shared.orientation = .portrait
         let app = launch(name, force: force)
         let caption = app.staticTexts["caption"]
         XCTAssertTrue(caption.waitForExistence(timeout: 18))
@@ -130,6 +132,19 @@ final class PlayerFlow: XCTestCase {
 
     @MainActor private func tapPicture(_ app: XCUIApplication) {
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.27, dy: 0.44)).tap()
+    }
+
+    @MainActor @discardableResult private func pauseCompatible(_ app: XCUIApplication) -> XCUIElement {
+        let toggle = app.buttons["compatPlay"]
+        // Reveal a fresh set of controls instead of racing the original four-second deadline.
+        if toggle.waitForNonExistence(timeout: 6) {
+            tapPicture(app)
+        }
+        XCTAssertTrue(toggle.waitForExistence(timeout: 4))
+        toggle.tap()
+        let paused = app.buttons.matching(NSPredicate(format: "identifier == %@ AND label == %@", "compatPlay", "播放")).firstMatch
+        XCTAssertTrue(paused.waitForExistence(timeout: 5))
+        return toggle
     }
 
     @MainActor func testReference() async throws {
@@ -274,10 +289,7 @@ final class PlayerFlow: XCTestCase {
     @MainActor func testCompatibleScenery() async throws {
         let app = scene("First Light.mkv", force: true)
         defer { XCUIDevice.shared.orientation = .portrait }
-        let toggle = app.buttons["compatPlay"]
-        if !toggle.exists { tapPicture(app) }
-        XCTAssertTrue(toggle.waitForExistence(timeout: 3))
-        toggle.tap()
+        let toggle = pauseCompatible(app)
         try await Task.sleep(for: .seconds(4))
         XCTAssertTrue(app.sliders["compatTimeline"].exists)
         capture("ui.compat-controls")
@@ -302,10 +314,7 @@ final class PlayerFlow: XCTestCase {
 
     @MainActor func testCompatibleScrubAndGesture() {
         let app = scene("First Light.mkv", force: true)
-        let toggle = app.buttons["compatPlay"]
-        if !toggle.exists { tapPicture(app) }
-        XCTAssertTrue(toggle.waitForExistence(timeout: 3))
-        toggle.tap()
+        pauseCompatible(app)
         let timeline = app.sliders["compatTimeline"]
         XCTAssertTrue(timeline.waitForExistence(timeout: 4))
         timeline.adjust(toNormalizedSliderPosition: 0.75)
@@ -327,8 +336,16 @@ final class PlayerFlow: XCTestCase {
         app.buttons["更换字幕"].tap()
         let cancel = app.buttons.matching(NSPredicate(format: "label IN %@",
             ["取消", "关闭", "Cancel", "Close"])).firstMatch
-        XCTAssertTrue(cancel.waitForExistence(timeout: 10))
-        cancel.tap()
+        if cancel.waitForExistence(timeout: 3) {
+            cancel.tap()
+        } else {
+            // Files can present a sheet with only a drag indicator.
+            let tabs = app.tabBars.firstMatch
+            XCTAssertTrue(tabs.waitForExistence(timeout: 6))
+            let top = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08))
+            top.press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.92)))
+            XCTAssertTrue(tabs.waitForNonExistence(timeout: 6))
+        }
         XCTAssertTrue(app.buttons["captionsMenu"].waitForExistence(timeout: 4))
         let text = app.staticTexts["caption"]
         XCTAssertTrue(text.waitForExistence(timeout: 5))

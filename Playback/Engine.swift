@@ -143,7 +143,8 @@ extension CMTime {
     private var desired: Float = 1
     private var pending: (confirmation: SeekConfirmation, done: (Bool) -> Void)?
     private var clock = SampledMediaPosition()
-    private var settled = false
+    private var waitingForSurface = false
+    private(set) var ready = false
     private var filling = false
     private var lastSize = CGSize.zero
     private var lastVideo = CGSize.zero
@@ -161,14 +162,25 @@ extension CMTime {
     }
 
     func update(fill: Bool) {
+        if waitingForSurface {
+            guard surface.window != nil, !surface.bounds.isEmpty else { return }
+            waitingForSurface = false
+            player.play()
+            player.rate = desired
+        }
         if player.currentVideoSubTitleIndex >= 0 { player.currentVideoSubTitleIndex = -1 }
         let running = player.isPlaying
-        if running { settled = true }
         let sample = max(0, player.time.value?.intValue ?? 0)
         let host = CMClockGetTime(CMClockGetHostTimeClock()).ms
         clock.update(media: sample, host: host,
                      running: running && pending == nil, rate: Double(player.rate))
         let bounds = surface.bounds.size, video = player.videoSize
+        if !ready, running, player.hasVideoOut, video.width > 0, video.height > 0 {
+            // libVLC can enter Playing before the drawable has received a picture.
+            let stats = player.media?.statistics
+            ready = PlaybackRules.hasFirstPicture(displayed: Int(stats?.displayedPictures ?? 0),
+                                                  decoded: Int(stats?.decodedVideo ?? 0), mediaTime: sample)
+        }
         if fill != filling || lastSize != bounds || lastVideo != video {
             lastSize = bounds
             lastVideo = video
@@ -191,7 +203,6 @@ extension CMTime {
         return total > 0 ? min(clock.position, total) : clock.position
     }
     var length: Int { max(0, player.media?.length.value?.intValue ?? 0) }
-    var ready: Bool { settled || player.isPlaying || player.state == .paused }
     var playing: Bool { player.isPlaying }
     var failure: Failure? { player.state == .error ? .format : nil }
     var ended: Bool { player.state == .ended }
@@ -214,14 +225,20 @@ extension CMTime {
     func play() {
         if ended {
             clock = SampledMediaPosition()
-            settled = false
+            ready = false
             pending = nil
             player.stop()
         }
+        if surface.window == nil || surface.bounds.isEmpty {
+            waitingForSurface = true
+            return
+        }
+        waitingForSurface = false
         player.play()
         player.rate = desired
     }
     func pause() {
+        waitingForSurface = false
         clock.hold()
         if player.isPlaying { player.pause() }
     }
@@ -237,6 +254,8 @@ extension CMTime {
         player.time = VLCTime(number: NSNumber(value: position))
     }
     func stop() {
+        waitingForSurface = false
+        ready = false
         clock = SampledMediaPosition()
         pending = nil
         onGeometryChange = nil

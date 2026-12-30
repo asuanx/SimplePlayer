@@ -97,6 +97,7 @@ struct Player: View {
                     session.open(url, restore: restoreEntry)
                 }
             }
+            .presentationDragIndicator(.visible)
         }
         .sheet(item: $panel) { panel in
             switch panel {

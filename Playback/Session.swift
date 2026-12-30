@@ -226,6 +226,11 @@ import Observation
             return
         }
         if let resume = startPosition {
+            if !requestedPlay, engine is CompatibleEngine {
+                if engine.playing { engine.pause() }
+                phase = .paused
+                return
+            }
             if !engine.ready {
                 if requestedPlay && Date().timeIntervalSince(entered) > 30 { switchOrFail(.corrupt) }
                 return
@@ -373,7 +378,7 @@ import Observation
             engine.play()
             return
         }
-        if phase == .loading, startPosition != nil {
+        if startPosition != nil {
             guard duration == 0 || target < duration else { return }
             startPosition = target
             position = target
@@ -556,6 +561,10 @@ import Observation
     }
 
     private func refreshCaptions() {
+        if engine == nil || (engine is CompatibleEngine && startPosition != nil) {
+            if !active.isEmpty { active = [] }
+            return
+        }
         let current = enabled ? (timeline?.active(at: position, offset: offset) ?? []) : []
         if active != current { active = current }
     }
