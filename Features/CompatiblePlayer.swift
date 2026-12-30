@@ -102,15 +102,12 @@ struct CompatiblePlayer<CaptionsMenu: View, PlaybackMenu: View>: View {
                 )
                 .ignoresSafeArea(.container, edges: (immersive && !panelOpen) ? .all : [])
 
-                if immersive && !panelOpen && session.phase != .loading {
-                    topBar
-                        .frame(maxHeight: .infinity, alignment: .top)
-                        .opacity(showsControls ? 1 : 0)
-                        .allowsHitTesting(showsControls)
-                        .accessibilityHidden(!showsControls)
-                }
-
                 if showsControls && session.phase != .loading {
+                    if immersive && !panelOpen {
+                        topBar
+                            .frame(maxHeight: .infinity, alignment: .top)
+                            .transition(.opacity)
+                    }
                     if !adjusting && scrubTarget == nil {
                         transport
                             .offset(y: compact ? -14 : 0)

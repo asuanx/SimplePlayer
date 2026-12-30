@@ -61,11 +61,21 @@ final class PlayerFlow: XCTestCase {
             capture("ui.reference")
         }
         // Let all four fixtures play through the entire blank interval.
-        // Match identifier and text in one snapshot so short 2.18 s cues cannot expire between checks.
+        // Poll without waitForExistence's per-tick debug-description capture, which can stall >2.5 s
+        // on busy CI VMs and skip over the 2.18 s cue (29.000–31.180 s).
         XCTAssertTrue(caption.waitForNonExistence(timeout: 28))
-        XCTAssertTrue(later.waitForExistence(timeout: 48))
+        XCTAssertTrue(waitForElement(later, timeout: 48))
         capture(name + "-29")
         XCTAssertTrue(caption.waitForNonExistence(timeout: 7))
+    }
+
+    @MainActor private func waitForElement(_ element: XCUIElement, timeout: TimeInterval, poll: TimeInterval = 0.25) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if element.exists { return true }
+            RunLoop.current.run(until: Date().addingTimeInterval(poll))
+        }
+        return element.exists
     }
 
     @MainActor private func ensureCompatibleControls(_ app: XCUIApplication) -> XCUIElement {
@@ -482,12 +492,11 @@ final class PlayerFlow: XCTestCase {
         lockButton.tap()
         XCTAssertTrue(timeline.waitForNonExistence(timeout: 4))
         XCTAssertTrue(app.buttons["captionsMenu"].waitForNonExistence(timeout: 3))
-        let unlockButton = app.buttons["unlockScreen"]
-        if !unlockButton.exists {
-            tapPicture(app)
-        }
-        if !unlockButton.exists { XCTAssertTrue(unlockButton.waitForExistence(timeout: 4)) }
         XCTAssertFalse(timeline.exists)
+        // Tapping while locked always refreshes the 2.5 s unlock hint window immediately.
+        tapPicture(app)
+        let unlockButton = app.buttons["unlockScreen"]
+        if !unlockButton.exists { XCTAssertTrue(unlockButton.waitForExistence(timeout: 4)) }
         unlockButton.tap()
         if !timeline.exists { XCTAssertTrue(timeline.waitForExistence(timeout: 4)) }
         // Resume playback and confirm both top bar and bottom bar auto-hide cleanly.
