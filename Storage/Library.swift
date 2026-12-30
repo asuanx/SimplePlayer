@@ -39,9 +39,12 @@ struct Entry: Codable, Identifiable {
     var entries: [Entry] = []
     var failed = false
 
-    init(inMemory: Bool = false) {
+    convenience init(inMemory: Bool = false) {
+        self.init(config: ModelConfiguration(isStoredInMemoryOnly: inMemory, cloudKitDatabase: .none))
+    }
+
+    init(config: ModelConfiguration) {
         do {
-            let config = ModelConfiguration(isStoredInMemoryOnly: inMemory, cloudKitDatabase: .none)
             let container = try ModelContainer(for: Watch.self, EncodingChoice.self, configurations: config)
             let db = ModelContext(container)
             context = db
@@ -112,7 +115,7 @@ struct CaptionStyle: Codable, Equatable {
 }
 
 @MainActor @Observable final class Preferences {
-    private let defaults = UserDefaults.standard
+    private let defaults: UserDefaults
     var history: Bool { didSet { defaults.set(!history, forKey: "noHistory") } }
     var gestures: Bool { didSet { defaults.set(!gestures, forKey: "noGestures") } }
     var lock: Bool { didSet { defaults.set(lock, forKey: "lock") } }
@@ -120,8 +123,8 @@ struct CaptionStyle: Codable, Equatable {
     var folder: FileRef? { didSet { defaults.set(folder.flatMap { try? JSONEncoder().encode($0) }, forKey: "folder") } }
     var style: CaptionStyle { didSet { defaults.set(try? JSONEncoder().encode(style), forKey: "style") } }
 
-    init() {
-        let d = UserDefaults.standard
+    init(defaults d: UserDefaults = .standard) {
+        defaults = d
         history = !d.bool(forKey: "noHistory")
         gestures = !d.bool(forKey: "noGestures")
         lock = d.bool(forKey: "lock")

@@ -142,6 +142,7 @@ extension CMTime {
                                                   "--no-video-title-show", "--no-metadata-network-access", "--quiet"])
     private var desired: Float = 1
     private var pending: (Int, () -> Void)?
+    private var clock = SampledMediaPosition()
     private var settled = false
     private var filling = false
     private var lastSize = CGSize.zero
@@ -161,7 +162,11 @@ extension CMTime {
 
     func update(fill: Bool) {
         if player.currentVideoSubTitleIndex >= 0 { player.currentVideoSubTitleIndex = -1 }
-        if player.isPlaying { settled = true }
+        let running = player.isPlaying
+        if running { settled = true }
+        let sample = max(0, player.time.value?.intValue ?? 0)
+        clock.update(media: sample, host: CMClockGetTime(CMClockGetHostTimeClock()).ms,
+                     running: running && pending == nil, rate: Double(player.rate))
         let bounds = surface.bounds.size, video = player.videoSize
         if fill != filling || lastSize != bounds || lastVideo != video {
             lastSize = bounds
@@ -173,13 +178,16 @@ extension CMTime {
                 player.scaleFactor = Float(ratio * surface.contentScaleFactor)
             } else { player.scaleFactor = 0 }
         }
-        if let (target, done) = pending, abs(milliseconds - target) <= 500 || ended {
+        if let (target, done) = pending, abs(sample - target) <= 500 || ended {
             pending = nil
             done()
         }
     }
 
-    var milliseconds: Int { max(0, player.time.value?.intValue ?? 0) }
+    var milliseconds: Int {
+        let total = length
+        return total > 0 ? min(clock.position, total) : clock.position
+    }
     var length: Int { max(0, player.media?.length.value?.intValue ?? 0) }
     var ready: Bool { settled || player.isPlaying || player.state == .paused }
     var playing: Bool { player.isPlaying }
@@ -187,7 +195,11 @@ extension CMTime {
     var ended: Bool { player.state == .ended }
     var speed: Float {
         get { desired }
-        set { desired = newValue; player.rate = newValue }
+        set {
+            if desired != newValue { clock.hold() }
+            desired = newValue
+            player.rate = newValue
+        }
     }
     var tracks: [SoundTrack] {
         zip(player.audioTrackIndexes, player.audioTrackNames).compactMap { pair in
@@ -198,16 +210,24 @@ extension CMTime {
     var selected: Int { Int(player.currentAudioTrackIndex) }
     func select(_ id: Int) { player.currentAudioTrackIndex = Int32(id) }
     func play() {
-        if ended { player.stop() }
+        if ended {
+            clock = SampledMediaPosition()
+            player.stop()
+        }
         player.play()
         player.rate = desired
     }
-    func pause() { if player.isPlaying { player.pause() } }
+    func pause() {
+        clock.hold()
+        if player.isPlaying { player.pause() }
+    }
     func seek(_ position: Int, completion: @escaping () -> Void) {
+        clock.hold()
         pending = (position, completion)
         player.time = VLCTime(number: NSNumber(value: position))
     }
     func stop() {
+        clock = SampledMediaPosition()
         pending = nil
         onGeometryChange = nil
         player.stop()

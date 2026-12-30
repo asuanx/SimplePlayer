@@ -210,7 +210,9 @@ struct CaptionPreview: UIViewRepresentable {
     func makeUIView(context: Context) -> CaptionOverlay {
         let view = CaptionOverlay(frame: .zero)
         view.preview = true
-        view.backgroundColor = .black
+        // A black backdrop is invisible against black. A native neutral midtone
+        // makes opacity, outline and light/dark text changes discernible.
+        view.backgroundColor = .systemGray2
         return view
     }
     func updateUIView(_ view: CaptionOverlay, context: Context) { view.update(cues, style, order) }

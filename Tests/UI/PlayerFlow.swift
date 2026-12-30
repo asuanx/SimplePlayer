@@ -7,6 +7,7 @@ final class PlayerFlow: XCTestCase {
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launchEnvironment["SYNTHETIC_UI"] = "1"
         app.launchEnvironment["SYNTHETIC_VIDEO"] = name
         app.launchEnvironment["FORCE_VLC"] = force ? "1" : "0"
         app.launch()
@@ -187,6 +188,34 @@ final class PlayerFlow: XCTestCase {
         capture("ui.adjustments")
         app.buttons["完成"].tap()
         XCTAssertTrue(app.buttons["playbackMenu"].waitForExistence(timeout: 5))
+    }
+
+    @MainActor func testCaptionEditor() {
+        let app = scene("Daybreak.mp4")
+        app.buttons["captionsMenu"].tap()
+        app.buttons["同步和样式"].tap()
+        let input = app.textFields["offsetInput"]
+        XCTAssertTrue(input.waitForExistence(timeout: 5))
+        input.tap()
+        input.typeText(XCUIKeyboardKey.delete.rawValue + "-1000")
+        app.buttons["应用偏移"].tap()
+        XCTAssertEqual(input.value as? String, "-1000")
+        app.buttons["归零"].tap()
+        XCTAssertEqual(input.value as? String, "0")
+        let edit = app.buttons["openCaptionStyle"]
+        if !edit.isHittable { app.swipeUp() }
+        XCTAssertTrue(edit.waitForExistence(timeout: 4))
+        edit.tap()
+        XCTAssertTrue(app.navigationBars["字幕样式"].waitForExistence(timeout: 5))
+        let opacity = app.sliders["captionOpacity"]
+        if !opacity.isHittable { app.swipeUp() }
+        XCTAssertTrue(opacity.waitForExistence(timeout: 5))
+        let original = opacity.normalizedSliderPosition
+        opacity.adjust(toNormalizedSliderPosition: 0.55)
+        XCTAssertEqual(opacity.normalizedSliderPosition, 0.55, accuracy: 0.08)
+        capture("ui.caption-style")
+        opacity.adjust(toNormalizedSliderPosition: original)
+        XCTAssertEqual(opacity.normalizedSliderPosition, original, accuracy: 0.08)
     }
 
     @MainActor func testCompatibleScenery() async throws {

@@ -153,6 +153,7 @@ struct CaptionSettings: View {
     let session: Session
     @Environment(\.dismiss) private var dismiss
     @State private var input = ""
+    @FocusState private var editingOffset: Bool
     @State private var invalid = false
     @ScaledMetric(relativeTo: .body) private var previewHeight: CGFloat = 112
     var body: some View {
@@ -171,6 +172,8 @@ struct CaptionSettings: View {
                             in: -86400000...86400000, step: 100)
                     LabeledContent("手动输入") {
                         TextField("毫秒", text: $input)
+                            .accessibilityIdentifier("offsetInput")
+                            .focused($editingOffset)
                             .keyboardType(.numbersAndPunctuation)
                             .multilineTextAlignment(.trailing)
                             .monospacedDigit()
@@ -180,7 +183,7 @@ struct CaptionSettings: View {
                     HStack {
                         Button("应用偏移") { apply() }.frame(minHeight: 44)
                         Spacer()
-                        Button("归零") { session.setOffset(0); input = "0" }.frame(minHeight: 44)
+                        Button("归零") { editingOffset = false; session.setOffset(0); input = "0" }.frame(minHeight: 44)
                     }.buttonStyle(.borderless)
                 } header: { Text("同步") } footer: { Text("正数延后，负数提前。每次微调 100 毫秒。") }
                 Section {
@@ -190,6 +193,7 @@ struct CaptionSettings: View {
                     NavigationLink("字幕样式") {
                         StyleEditor(prefs: session.prefs, cue: session.timeline?.cues.first, order: session.entry?.order ?? .automatic)
                     }
+                    .accessibilityIdentifier("openCaptionStyle")
                 }
             }
             .navigationTitle("同步和样式")
@@ -209,6 +213,7 @@ struct CaptionSettings: View {
             invalid = true
             return
         }
+        editingOffset = false
         session.setOffset(n)
     }
 }
@@ -218,6 +223,12 @@ struct StyleEditor: View {
     let cue: Cue?
     let order: LineOrder
     @State private var reset = false
+    @ScaledMetric(relativeTo: .body) private var previewHeight: CGFloat = 146
+    @Environment(\.verticalSizeClass) private var verticalSize
+
+    private var viewportHeight: CGFloat {
+        verticalSize == .compact ? 96 : min(234, max(120, previewHeight))
+    }
 
     private func color(_ binding: Binding<[Double]>) -> Binding<Color> {
         Binding(get: { Color(uiColor: UIColor(rgb: binding.wrappedValue)) }, set: { new in
@@ -230,9 +241,14 @@ struct StyleEditor: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            CaptionPreview(cues: [cue ?? Cue(start: 0, end: 1, text: "Subtitle preview\n字幕样式预览")],
-                           style: prefs.style, order: order)
-                .frame(minHeight: 90, idealHeight: 150, maxHeight: 180)
+            ScrollView {
+                CaptionPreview(cues: [cue ?? Cue(start: 0, end: 1, text: "Subtitle preview\n字幕样式预览")],
+                               style: prefs.style, order: order)
+                    .frame(minHeight: viewportHeight)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(height: viewportHeight)
+            .background(Color(uiColor: .systemGray2))
             Form {
                 Section(cue == nil ? "排版示例" : "首条字幕") {
                     Picker("显示方式", selection: $prefs.style.mode) {
@@ -244,7 +260,11 @@ struct StyleEditor: View {
                     Stepper("描边 \(prefs.style.stroke.formatted())", value: $prefs.style.stroke, in: 0...5, step: 0.2)
                     Stepper("行距 \(Int(prefs.style.spacing))", value: $prefs.style.spacing, in: 0...24, step: 1)
                 }
-                Section("背景不透明度") { Slider(value: $prefs.style.opacity).accessibilityLabel("背景不透明度") }
+                Section("背景不透明度") {
+                    Slider(value: $prefs.style.opacity)
+                        .accessibilityLabel("背景不透明度")
+                        .accessibilityIdentifier("captionOpacity")
+                }
                 Section("垂直位置 · 从下到上") { Slider(value: $prefs.style.elevation).accessibilityLabel("字幕位置") }
                 Button("恢复字幕默认值", role: .destructive) { reset = true }
                     .confirmationDialog("恢复字幕默认值？", isPresented: $reset, titleVisibility: .visible) {

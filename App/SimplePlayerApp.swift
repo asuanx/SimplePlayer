@@ -90,10 +90,23 @@ struct UnlockView: View {
     @State private var deferred: URL?
 
     init() {
-        let p = Preferences()
         #if DEBUG && targetEnvironment(simulator)
-        let db = Library(inMemory: ProcessInfo.processInfo.environment["SYNTHETIC_VIDEO"] != nil)
+        let environment = ProcessInfo.processInfo.environment
+        let testing = environment["SYNTHETIC_UI"] == "1" || environment["SYNTHETIC_VIDEO"] != nil
+        let db = Library(inMemory: testing)
+        let p: Preferences
+        if testing {
+            let domain = "SimplePlayer.SyntheticUITests"
+            guard let isolated = UserDefaults(suiteName: domain) else {
+                preconditionFailure("Cannot isolate simulator preferences")
+            }
+            isolated.removePersistentDomain(forName: domain)
+            p = Preferences(defaults: isolated)
+        } else {
+            p = Preferences()
+        }
         #else
+        let p = Preferences()
         let db = Library()
         #endif
         _prefs = State(initialValue: p)

@@ -17,6 +17,34 @@ enum Failure: LocalizedError, Equatable {
     }
 }
 
+/// VLC 3 exposes the last media event, which can repeat across several
+/// display updates. Project only from the last confirmed media position.
+/// Never sum UI timer intervals or advance indefinitely through a stall.
+struct SampledMediaPosition {
+    private var last: Int?
+    private var anchor = 0
+    private var speed = 0.0
+    private(set) var position = 0
+
+    mutating func hold() { speed = 0 }
+
+    mutating func update(media: Int, host: Int, running: Bool, rate: Double) {
+        let canAdvance = running && rate.isFinite && rate > 0 && rate <= 2
+        if media != last {
+            last = media
+            anchor = host
+            position = max(0, media)
+            speed = canAdvance && media > 0 ? rate : 0
+        } else if !canAdvance || speed != rate || host < anchor {
+            hold()
+        } else if speed > 0 {
+            // Use at most one short sample interval between player callbacks.
+            let elapsed = min(300, host - anchor)
+            position = media + Int((Double(elapsed) * speed).rounded())
+        }
+    }
+}
+
 struct PlaybackRules {
     static func seek(_ requested: Int, duration: Int) -> Int {
         max(0, duration > 0 ? min(duration, requested) : requested)

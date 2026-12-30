@@ -9,6 +9,10 @@ xcodebuild -project SimplePlayer.xcodeproj -scheme SimplePlayer -configuration R
   CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build | tee out/device-build.log
 app=.build/DerivedData/Build/Products/Release-iphoneos/SimplePlayer.app
 test ! -e "$app/Generated"
+if LC_ALL=C grep -aqE 'SYNTHETIC_VIDEO|SYNTHETIC_UI|SimplePlayer\.SyntheticUITests' "$app/SimplePlayer"; then
+    echo "Unexpected simulator test entry point in the device binary." >&2
+    exit 1
+fi
 test -f "$app/NotoSansCJKsc-Regular.otf"
 test -f "$app/Frameworks/MobileVLCKit.framework/MobileVLCKit"
 xcrun lipo -verify_arch arm64 "$app/SimplePlayer"

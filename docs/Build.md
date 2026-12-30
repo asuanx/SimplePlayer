@@ -14,6 +14,22 @@ Windows 11 安装 Git、PowerShell 7、Python 3、FFmpeg 和 Swift for Windows�
 
 另一个独立选项 record_ui 只在手动触发时开启。Scripts/capture.py 在 GitHub 托管模拟器上监听三个合成用例的起止信号，用 simctl 录制竖片播放、字幕菜单、同步页面和播放调节的操作，以及 MP4 和 MKV 计时片的连续播放。不录系统文件选择器。只有通过用例的录屏能进入产物。超过单项上限时用系统 AVFoundation 缩小录屏，核对时长后保存。竖片录屏上限 32 MiB，两段计时片各 12 MiB。普通推送不录制。Windows 下载 simulator-results 后可直接打开 portrait-session.mp4、clock-mp4.mp4 和 clock-mkv.mp4。上传失败时等 15 秒再试一次，重试产物名为 simulator-results-retry，不重新编译。
 
+### 在 Windows 查看画面与计时
+
+先下载手动运行的产物到 out/ci。用其中的实际运行编号替换下面的「运行编号」。几何检查仅分析生成的测试图。计时检查还需可选的 Python 包 numpy 和 opencv-python，不会在 App 中引入任何依赖。只使用本项目 CI 的合成计时片录屏。
+
+~~~powershell
+pwsh -File Scripts/check.ps1
+python -X utf8 Scripts/evidence.py 运行编号 out/ci
+python -X utf8 Scripts/screen_check.py docs/Evidence/运行编号
+python -X utf8 Scripts/timing_check.py out/ci --proof out/frames
+python -X utf8 Scripts/review.py 运行编号 --movie out/ci/portrait-session.mp4
+~~~
+
+最后一步生成 out/SimplePlayer-review.html。可直接用 Windows 浏览器离线打开，原始截图与录屏内嵌在一个文件中，无需本地服务器。已有完整截图但没有录屏时，可以去掉 --movie 参数和路径，只生成图片对照。查看完整页面需要同一轮有 display_checks 的产物。
+
+Scripts/timing_check.py 从蓝色测试片定位画面，用字幕区域的亮色字形识别双语、空白、问句的切换。再将画面上烧录的秒数和毫秒部分，与 Tests/Synthetic.zip 内 2,100 个原始视频帧逐一匹配。目标时间为 0、15000、29000、31180 毫秒。读数不确定、缺少转换、关键帧间隔过大或误差超出 150 毫秒时会报错。--proof 保存转换前一帧和转换后的首帧，便于逐张人工复核。结果受模拟器和录屏采样影响，录屏帧率以文件实测为准。
+
 ## Ad Hoc 私测
 
 需要有效 Apple Developer Program，设备连接 Windows 的 Apple 设备应用，点序列号查看并复制 UDID，向开发者门户登记。创建与 Bundle ID 匹配的显式 App ID、Apple Distribution 证书及含私钥的密码保护 p12，创建 Ad Hoc 描述文件勾选证书和设备。签名环境 Secrets 设 P12_BASE64、P12_PASSWORD、PROFILE_BASE64、TEAM_ID、BUNDLE_ID。只在本机对文件使用 [Convert]::ToBase64String([IO.File]::ReadAllBytes($path)) | Set-Clipboard，粘贴到对应 Secret 后清除剪贴板。手动触发导出，临时钥匙串用后销毁。无凭据则待签名。
