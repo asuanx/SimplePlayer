@@ -326,7 +326,7 @@ import Observation
         next.speed = Float(rate)
         refreshBoundaries()
         if playbackAllowed {
-            scheduleTimer(interval: 1.0 / 30)
+            scheduleTimer(interval: 1.0 / 10)
             activateRemoteControl()
         } else {
             requestedPlay = false
@@ -537,9 +537,15 @@ import Observation
             }
         }
         refreshCaptions()
-        let needsFastClock = running || phase == .loading || startPosition != nil || restartingNative
-            || (seeking != nil && engine is NativeEngine)
-        scheduleTimer(interval: needsFastClock ? 1.0 / 30 : 1.0 / 4)
+        let nextInterval: TimeInterval
+        if running || (seeking != nil && engine is NativeEngine) {
+            nextInterval = 1.0 / 30
+        } else if phase == .loading || startPosition != nil || restartingNative {
+            nextInterval = 1.0 / 10
+        } else {
+            nextInterval = 1.0 / 4
+        }
+        scheduleTimer(interval: nextInterval)
         updateRemoteState()
         if jump || (before == .playing && !running) || (running && now.timeIntervalSince(lastSave) >= 5) { save() }
     }
@@ -697,8 +703,10 @@ import Observation
         }
         guard let engine, phase != .idle, phase != .failed else { return }
         activateRemoteControl()
-        if phase == .loading || startPosition != nil || (seeking != nil && engine is NativeEngine) {
+        if seeking != nil && engine is NativeEngine {
             scheduleTimer(interval: 1.0 / 30)
+        } else if phase == .loading || startPosition != nil || restartingNative {
+            scheduleTimer(interval: 1.0 / 10)
         } else if phase == .paused {
             scheduleTimer(interval: 1.0 / 4)
         }
