@@ -201,18 +201,16 @@ final class PlayerFlow: XCTestCase {
     @MainActor @discardableResult private func pauseCompatible(_ app: XCUIApplication) -> XCUIElement {
         let toggle = app.buttons["compatPlay"]
         let paused = app.buttons.matching(NSPredicate(format: "identifier == %@ AND label == %@", "compatPlay", "播放")).firstMatch
-        for _ in 0..<3 {
+        for attempt in 0..<3 {
             _ = revealFreshCompatibleControls(app)
-            if paused.exists { return toggle }
+            if attempt > 0 && paused.exists { return toggle }
             guard toggle.exists else { continue }
             toggle.tap()
-            if paused.exists { return toggle }
-            if toggle.exists {
-                if paused.waitForExistence(timeout: 2) { return toggle }
-            } else {
+            if paused.waitForExistence(timeout: 3) { return toggle }
+            if !toggle.exists {
                 // Controls may have auto-hidden during tap's post-event idle wait even though pause succeeded.
                 tapPicture(app)
-                if paused.exists || paused.waitForExistence(timeout: 4) { return toggle }
+                if paused.waitForExistence(timeout: 4) { return toggle }
             }
         }
         XCTFail("Failed to pause compatible player")
