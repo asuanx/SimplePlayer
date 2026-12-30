@@ -42,7 +42,7 @@ def concise(source: Path, destination: Path):
         for item in test["attachments"]:
             file = source / Path(item["exportedFileName"]).name
             name = item["suggestedHumanReadableName"].removesuffix(".png")
-            diagnostic = item["isAssociatedWithFailure"] and file.suffix in {".png", ".txt"}
+            diagnostic = file.suffix == ".txt" or (item["isAssociatedWithFailure"] and file.suffix == ".png")
             evidence = re.search(r"\.(avi|mkv|mp4|mov)-(intro|29)$", name) or name.endswith(".caption-style")
             if diagnostic or evidence:
                 shutil.copyfile(file, destination / file.name)

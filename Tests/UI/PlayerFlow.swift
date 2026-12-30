@@ -49,7 +49,7 @@ final class PlayerFlow: XCTestCase {
         XCTAssertFalse(app.staticTexts["caption"].exists)
     }
 
-    @MainActor func testPausedAVIAdjustmentJumps() throws {
+    @MainActor func testPausedAVIAdjustmentJumps() async throws {
         // Use the automatic fallback path and pause before invoking a menu.
         // Assert the real media position, independently of the caption timer.
         let app = launch("legacy.avi")
@@ -68,10 +68,11 @@ final class PlayerFlow: XCTestCase {
             XCTAssertEqual(parts.count, 2)
             return parts.reduce(0) { $0 * 60 + $1 }
         }
-        timeline.adjust(toNormalizedSliderPosition: 0.30)
-        XCTAssertTrue(app.staticTexts["caption"].waitForExistence(timeout: 4))
         let initial = try elapsed()
-        XCTAssertEqual(initial, 10, accuracy: 2)
+        try await Task.sleep(for: .seconds(3))
+        XCTAssertEqual(try elapsed(), initial, accuracy: 1)
+        XCTAssertTrue((0..<15).contains(initial))
+        XCTAssertTrue(app.staticTexts["caption"].exists)
         for (action, target) in [("adjustForward10", initial + 10), ("adjustBack10", initial)] {
             openAdjustments(app)
             let button = app.buttons[action]
@@ -80,10 +81,17 @@ final class PlayerFlow: XCTestCase {
             app.buttons["完成"].tap()
             XCTAssertTrue(app.navigationBars["播放调节"].waitForNonExistence(timeout: 5))
             XCTAssertTrue(timeline.waitForExistence(timeout: 5))
-            XCTAssertEqual(try elapsed(), target, accuracy: 1)
-            XCTAssertEqual(app.staticTexts["caption"].exists, target < 15)
+            let actual = try elapsed()
+            XCTAssertEqual(actual, target, accuracy: 1)
+            XCTAssertEqual(app.staticTexts["caption"].exists, actual < 15)
         }
         XCTAssertTrue(app.staticTexts["caption"].exists)
+        // XCTest performs a physical drag, which is not an exact time seek.
+        // Verify that dragging to the middle lands in the 15–29 s quiet gap.
+        timeline.adjust(toNormalizedSliderPosition: 0.50)
+        XCTAssertTrue(app.staticTexts["caption"].waitForNonExistence(timeout: 5))
+        let middle = try elapsed()
+        XCTAssertTrue((15..<29).contains(middle), "Unexpected AVI time \(middle)")
     }
 
     @MainActor private func openAdjustments(_ app: XCUIApplication) {
@@ -196,15 +204,21 @@ final class PlayerFlow: XCTestCase {
         XCTAssertTrue(app.staticTexts["caption"].exists)
     }
 
+    @MainActor private func openCaptionSettings(_ app: XCUIApplication, photos: Bool) async throws {
+        // Wait for the 3.5 s import receipt, then tap the settled menu item.
+        try await Task.sleep(for: .seconds(4))
+        if photos { capture("ui.portrait") }
+        app.buttons["captionsMenu"].tap()
+        let edit = app.buttons["同步和样式"]
+        XCTAssertTrue(edit.waitForExistence(timeout: 5))
+        if photos { capture("ui.caption-menu") }
+        edit.tap()
+        XCTAssertTrue(app.navigationBars["同步和样式"].waitForExistence(timeout: 5))
+    }
+
     @MainActor func testPortraitScenery() async throws {
         let app = scene("Daybreak.mp4")
-        try await Task.sleep(for: .seconds(4))
-        capture("ui.portrait")
-        app.buttons["captionsMenu"].tap()
-        XCTAssertTrue(app.buttons["同步和样式"].waitForExistence(timeout: 5))
-        capture("ui.caption-menu")
-        app.buttons["同步和样式"].tap()
-        XCTAssertTrue(app.navigationBars["同步和样式"].waitForExistence(timeout: 5))
+        try await openCaptionSettings(app, photos: true)
         capture("ui.caption-settings")
         app.buttons["完成"].tap()
         XCTAssertTrue(app.navigationBars["同步和样式"].waitForNonExistence(timeout: 4))
@@ -214,10 +228,9 @@ final class PlayerFlow: XCTestCase {
         XCTAssertTrue(app.buttons["playbackMenu"].waitForExistence(timeout: 5))
     }
 
-    @MainActor func testCaptionEditor() {
+    @MainActor func testCaptionEditor() async throws {
         let app = scene("Daybreak.mp4")
-        app.buttons["captionsMenu"].tap()
-        app.buttons["同步和样式"].tap()
+        try await openCaptionSettings(app, photos: false)
         let input = app.textFields["offsetInput"]
         XCTAssertTrue(input.waitForExistence(timeout: 5))
         input.tap()
