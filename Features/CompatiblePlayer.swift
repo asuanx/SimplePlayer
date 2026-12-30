@@ -245,6 +245,7 @@ struct CompatiblePlayer<CaptionsMenu: View, PlaybackMenu: View>: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .simultaneousGesture(TapGesture().onEnded { touch() })
         }
         .padding(.horizontal, 12)
         .padding(.top, 8)

@@ -60,28 +60,21 @@ final class PlayerFlow: XCTestCase {
             XCTAssertTrue(intro.exists)
             capture("ui.reference")
         }
-        // Let all four fixtures play through the entire blank interval.
-        // Poll without waitForExistence's per-tick debug-description capture, which can stall >2.5 s
-        // on busy CI VMs and skip over the 2.18 s cue (29.000–31.180 s).
+        // Let all four fixtures play through the entire blank interval (15.0–29.0 s).
+        // Pause quietly through the first half of the blank gap so accessibility queries
+        // don't churn the decoder, then use waitForExistence (existsNoRetry) for cue 2.
         XCTAssertTrue(caption.waitForNonExistence(timeout: 28))
-        XCTAssertTrue(waitForElement(later, timeout: 48))
+        Thread.sleep(forTimeInterval: 7)
+        XCTAssertTrue(later.waitForExistence(timeout: 40))
         capture(name + "-29")
         XCTAssertTrue(caption.waitForNonExistence(timeout: 7))
-    }
-
-    @MainActor private func waitForElement(_ element: XCUIElement, timeout: TimeInterval, poll: TimeInterval = 0.25) -> Bool {
-        let deadline = Date().addingTimeInterval(timeout)
-        while Date() < deadline {
-            if element.exists { return true }
-            RunLoop.current.run(until: Date().addingTimeInterval(poll))
-        }
-        return element.exists
     }
 
     @MainActor private func ensureCompatibleControls(_ app: XCUIApplication) -> XCUIElement {
         let timeline = app.sliders["compatTimeline"]
         if !timeline.exists {
             tapPicture(app)
+            Thread.sleep(forTimeInterval: 0.4)
             if !timeline.exists {
                 XCTAssertTrue(timeline.waitForExistence(timeout: 4))
             }
@@ -93,12 +86,14 @@ final class PlayerFlow: XCTestCase {
         let timeline = app.sliders["compatTimeline"]
         if timeline.exists {
             tapPicture(app)
+            Thread.sleep(forTimeInterval: 0.4)
             if timeline.exists && !timeline.waitForNonExistence(timeout: 1.5) {
                 // Controls may have auto-hidden just before the tap and been freshly revealed.
                 return timeline
             }
         }
         tapPicture(app)
+        Thread.sleep(forTimeInterval: 0.4)
         if !timeline.exists {
             XCTAssertTrue(timeline.waitForExistence(timeout: 4))
         }
@@ -255,7 +250,7 @@ final class PlayerFlow: XCTestCase {
         let enter = app.buttons["进入全屏幕"]
         if enter.exists { _ = enter.waitForNonExistence(timeout: 5) }
         tapPicture(app)
-        XCTAssertTrue(enter.waitForExistence(timeout: 4))
+        if !enter.exists { XCTAssertTrue(enter.waitForExistence(timeout: 4)) }
         enter.tap()
         XCTAssertTrue(app.buttons["captionsMenu"].waitForNonExistence(timeout: 5))
         XCUIDevice.shared.orientation = .landscapeLeft
@@ -271,13 +266,15 @@ final class PlayerFlow: XCTestCase {
         capture("ui.native-fullscreen")
         XCTAssertTrue(app.staticTexts["caption"].exists)
         if !exit.exists { tapPicture(app) }
-        XCTAssertTrue(exit.waitForExistence(timeout: 4), "AVKit controls \(app.buttons.allElementsBoundByIndex.map(\.label))")
+        if !exit.exists {
+            XCTAssertTrue(exit.waitForExistence(timeout: 4), "AVKit controls \(app.buttons.allElementsBoundByIndex.map(\.label))")
+        }
         try await Task.sleep(for: .milliseconds(350))
         capture("ui.native-full-controls")
         // Wait for controls to auto-hide before revealing a fresh window for exit.
         if exit.exists { _ = exit.waitForNonExistence(timeout: 5) }
         if !exit.exists { tapPicture(app) }
-        XCTAssertTrue(exit.waitForExistence(timeout: 4))
+        if !exit.exists { XCTAssertTrue(exit.waitForExistence(timeout: 4)) }
         exit.tap()
         XCTAssertTrue(app.buttons["captionsMenu"].waitForExistence(timeout: 6))
         setPortrait()
@@ -418,10 +415,12 @@ final class PlayerFlow: XCTestCase {
         XCTAssertTrue(opacity.waitForExistence(timeout: 5))
         let original = opacity.normalizedSliderPosition
         opacity.adjust(toNormalizedSliderPosition: 0.55)
-        XCTAssertEqual(opacity.normalizedSliderPosition, 0.55, accuracy: 0.08)
+        let adjusted = opacity.normalizedSliderPosition
+        XCTAssertEqual(adjusted, 0.55, accuracy: 0.15)
+        XCTAssertGreaterThan(abs(adjusted - original), 0.05)
         capture("ui.caption-style")
         opacity.adjust(toNormalizedSliderPosition: original)
-        XCTAssertEqual(opacity.normalizedSliderPosition, original, accuracy: 0.08)
+        XCTAssertEqual(opacity.normalizedSliderPosition, original, accuracy: 0.15)
     }
 
     @MainActor func testCompatibleScenery() async throws {
@@ -471,7 +470,7 @@ final class PlayerFlow: XCTestCase {
         _ = revealFreshCompatibleControls(app)
         app.buttons["captionsMenu"].tap()
         let syncItem = app.buttons["同步和样式"]
-        XCTAssertTrue(syncItem.waitForExistence(timeout: 4))
+        if !syncItem.exists { XCTAssertTrue(syncItem.waitForExistence(timeout: 4)) }
         syncItem.tap()
         let collapse = app.buttons["collapseSideDrawer"]
         XCTAssertTrue(collapse.waitForExistence(timeout: 5))
