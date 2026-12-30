@@ -2,9 +2,23 @@
 
 执行 Scripts/check.ps1、Scripts/test.sh，真机安装流程见 [Build.md](Build.md)。下表区分 Windows 逻辑、iPhone 模拟器和实机。各文件路径相对仓库根目录。
 
-## 最终回归
+## 2026-12-30 本地复核
 
-[第 17 轮，应用提交 bcf440c](https://github.com/asuanx/SimplePlayer/actions/runs/52666304631) 运行 16 分 12 秒，全部步骤通过。iPhone 17 模拟器 [13 项核心与集成测试、18 项界面测试](Evidence/52666304631/xcode.log) 全部通过。iPhone SE 第三代在深色、大字与增强对比度下 [复测 3 项](Evidence/52666304631/display.log) 全部通过。无签名 Release 通过 iPhone arm64 编译、链接、字体、框架及测试数据隔离检查。保留 MPVolumeView.showsRouteButton 弃用与无 AppIntents 依赖的元数据提示。此后的提交只涉及 Windows 离线检查、安装页工具、文档及证据，应用与云端工作流未改动。
+基于 b1651d5 的未提交改动。Windows 用 `pwsh -File Scripts/check.ps1` 和 `pwsh -File Scripts/stress-check.ps1` 复测。下方云端记录仅对应旧提交。
+
+|编号|本次检查与结果|尚待验证|
+|---|---|---|
+|R01、B01、B02|Swift 5 模式 1,634 项核心断言通过。委托书与需求副本逐字节相同。字体、依赖、许可、资源、脚本和工作流检查通过，新增 46 条简中翻译，旧条目保留。|本轮未用 Xcode 编译、签名或安装。|
+|S01–S04、F02|合成字幕手选 GB18030 后重开，带或不带 UTF-8 BOM 原先都丢失选择，修后均保留。强制 UTF-16 BOM、无效偏好回退、手动候选、双语和负偏移通过。见 Tests/Core/Regression.swift。|新增 testAutomaticMatchHonorsSavedEncoding 待 Apple 平台运行。编码页、搜索跳转、快捷偏移及渲染待实测。|
+|P02、P03、F01、H01|Windows 临时测试提取 Session 的方法或分支，用模拟引擎和音频路由验证。重复定位回调、重播中二次定位、缓冲到期停止和重试快照四组修前失败，修后通过。音频重激活防重、失败、取消和再试通过。|Tests/Apple/PlaybackContinuity.swift 新增失效副本重选后重试及重复定位场景。真实引擎、音频中断、亮度、副本管理和存档待 Xcode 或实机复测。|
+|P01、A02–A05|FFmpeg 四种格式解码、定位、倍速与截断拒绝通过。462 条合成字幕通过。31 分钟合成片 2,341,484,928 字节，111,600 帧、三种偏移共 334,800 次时间轴对照通过。|未验证原件、设备内存、实际音画与字幕误差。|
+|U01–U03、L01、A01|已复核界面和隐私遮罩改动，Swift 全源语法检查通过。|未运行本轮模拟器、界面自动化、真机认证或后台遮罩测试。|
+
+## 历史云端回归
+
+[第 17 轮，应用提交 bcf440c](https://github.com/asuanx/SimplePlayer/actions/runs/52666304631) 运行 16 分 12 秒，全部步骤通过。iPhone 17 模拟器 [13 项核心与集成测试、18 项界面测试](Evidence/52666304631/xcode.log) 全部通过。iPhone SE 第三代在深色、大字与增强对比度下 [复测 3 项](Evidence/52666304631/display.log) 全部通过。无签名 Release 通过 iPhone arm64 编译、链接、字体、框架及测试数据隔离检查。保留 MPVolumeView.showsRouteButton 弃用与无 AppIntents 依赖的元数据提示。
+
+> 本次本地审查与增强改动（修复字幕解析/编码重选/双语识别、播放状态机与亮度同步、隐私遮罩复用、描边浮点精度，以及新增本机副本删除与占用显示、首页记录进度条与长按操作、失败页原因与重试、定时停止、从头播放、字幕全文搜索跳转、快捷偏移微调与兼容双击反馈）已通过 Windows 离线全量逻辑、语法、资源与媒体检查（`Scripts/check.ps1`），尚未重新在 macOS / Xcode 模拟器或真机运行构建与 UI 回归，需在下次 macOS / CI 运行后更新上述云端实测记录。
 
 用 `python -X utf8 Scripts/check_captures.py docs/Evidence/52666304631` [独立读取 13 张原图](Evidence/52666304631/captures.log)。AVI 暂停在 [3.133 秒](Evidence/52666304631/avi-paused.png)，前进到 [13.117 秒](Evidence/52666304631/avi-forward.png)，后退到 [3.117 秒](Evidence/52666304631/avi-back.png)，拖动并等待四秒后为 [20.200 秒](Evidence/52666304631/avi-scrub.png)，继续播放到 [26.733 秒](Evidence/52666304631/avi-resumed.png)。五次画面与界面读秒相符，前三张显示双语，后两张无对白。暂停三秒后跳回旧读数的问题已修复。
 

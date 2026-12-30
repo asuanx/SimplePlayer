@@ -19,7 +19,7 @@ struct SoundTrack: Identifiable, Equatable {
     func select(_ id: Int)
     func play()
     func pause()
-    func seek(_ position: Int, completion: @escaping () -> Void)
+    func seek(_ position: Int, completion: @escaping (Bool) -> Void)
     func stop()
 }
 
@@ -119,10 +119,10 @@ extension CMTime {
     }
     func play() { ended = false; player.play() }
     func pause() { player.pause() }
-    func seek(_ position: Int, completion: @escaping () -> Void) {
+    func seek(_ position: Int, completion: @escaping (Bool) -> Void) {
         ended = false
         player.seek(to: .at(position), toleranceBefore: .zero, toleranceAfter: .zero) { done in
-            if done { DispatchQueue.main.async { completion() } }
+            DispatchQueue.main.async { completion(done) }
         }
     }
     func stop() {
@@ -141,7 +141,7 @@ extension CMTime {
     private let player = VLCMediaPlayer(options: ["--no-sub-autodetect-file", "--no-spu", "--no-osd",
                                                   "--no-video-title-show", "--no-metadata-network-access", "--quiet"])
     private var desired: Float = 1
-    private var pending: (confirmation: SeekConfirmation, done: () -> Void)?
+    private var pending: (confirmation: SeekConfirmation, done: (Bool) -> Void)?
     private var clock = SampledMediaPosition()
     private var settled = false
     private var filling = false
@@ -182,7 +182,7 @@ extension CMTime {
         let resolved = pending?.confirmation.resolved(media: sample, host: host, running: running) == true
         if let done = pending?.done, resolved || ended {
             pending = nil
-            done()
+            done(true)
         }
     }
 
@@ -214,6 +214,8 @@ extension CMTime {
     func play() {
         if ended {
             clock = SampledMediaPosition()
+            settled = false
+            pending = nil
             player.stop()
         }
         player.play()
@@ -223,11 +225,11 @@ extension CMTime {
         clock.hold()
         if player.isPlaying { player.pause() }
     }
-    func seek(_ position: Int, completion: @escaping () -> Void) {
+    func seek(_ position: Int, completion: @escaping (Bool) -> Void) {
         clock.hold()
         if player.state == .paused && !player.isSeekable {
             pending = nil
-            completion()
+            completion(false)
             return
         }
         let sample = max(0, player.time.value?.intValue ?? 0)

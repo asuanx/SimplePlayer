@@ -77,6 +77,7 @@ struct Settings: View {
             .alert("未能完成操作", isPresented: Binding(get: { message != nil || privacy.warning != nil }, set: { if !$0 { privacy.warning = nil; message = nil } })) {
                 Button("好", role: .cancel) { privacy.warning = nil; message = nil }
             } message: { Text(message ?? privacy.warning ?? "") }
+            .onDisappear { privacy.warning = nil }
         }
     }
 }
@@ -103,17 +104,34 @@ struct EncodingSheet: View {
     var body: some View {
         NavigationStack {
             List {
-                Section("请选择文字显示正确的一项") {
+                Section {
                     ForEach(item.choices, id: \.charset) { choice in
                         Button {
                             session.accept(item, choice)
                         } label: {
                             VStack(alignment: .leading, spacing: 8) {
-                                Text(choice.charset.rawValue).font(.headline)
+                                HStack {
+                                    Text(choice.charset.rawValue).font(.headline)
+                                    Spacer()
+                                    Text("\(choice.timeline.cues.count) 条")
+                                        .font(.subheadline.monospacedDigit())
+                                        .foregroundStyle(.secondary)
+                                    if session.entry?.charset == choice.charset {
+                                        Image(systemName: "checkmark")
+                                            .foregroundStyle(.tint)
+                                            .accessibilityLabel("当前编码")
+                                    }
+                                }
                                 Text(choice.timeline.cues.prefix(4).map(\.text).joined(separator: "\n"))
                                     .foregroundStyle(.primary).lineLimit(10)
                             }.frame(minHeight: 44)
                         }
+                    }
+                } header: {
+                    Text("请选择文字显示正确的一项")
+                } footer: {
+                    if item.choices.count == 1 {
+                        Text("仅有一种编码可无错解码此字幕。")
                     }
                 }
             }.navigationTitle("字幕编码")
@@ -157,6 +175,7 @@ struct CaptionSettings: View {
     @State private var invalid = false
     @ScaledMetric(relativeTo: .body) private var previewHeight: CGFloat = 112
     var body: some View {
+        @Bindable var prefs = session.prefs
         NavigationStack {
             Form {
                 if let cue = session.timeline?.cues.first {
@@ -192,8 +211,27 @@ struct CaptionSettings: View {
                         Spacer()
                         Button("归零") { editingOffset = false; session.setOffset(0); input = "0" }.frame(minHeight: 44)
                     }.buttonStyle(.borderless)
+                    HStack(spacing: 8) {
+                        ForEach([-1000, -500, 500, 1000], id: \.self) { delta in
+                            let label = delta > 0
+                                ? (delta == 1000 ? "+1 秒" : "+0.5 秒")
+                                : (delta == -1000 ? "-1 秒" : "-0.5 秒")
+                            Button(label) {
+                                editingOffset = false
+                                session.setOffset(session.offset + delta)
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                        }
+                    }
                 } header: { Text("同步") } footer: { Text("正数延后，负数提前。每次微调 100 毫秒。") }
                 Section {
+                    Picker("显示方式", selection: $prefs.style.mode) {
+                        ForEach(Reading.allCases, id: \.self) { Text(LocalizedStringKey($0.rawValue)).tag($0) }
+                    }
                     Picker("双语行序", selection: Binding(get: { session.entry?.order ?? .automatic }, set: session.setOrder)) {
                         ForEach(LineOrder.allCases, id: \.self) { Text(LocalizedStringKey($0.rawValue)).tag($0) }
                     }
@@ -201,6 +239,11 @@ struct CaptionSettings: View {
                         StyleEditor(prefs: session.prefs, cue: session.timeline?.cues.first, order: session.entry?.order ?? .automatic)
                     }
                     .accessibilityIdentifier("openCaptionStyle")
+                    if session.timeline != nil {
+                        NavigationLink("浏览全部字幕") {
+                            CaptionBrowser(session: session) { dismiss() }
+                        }
+                    }
                 }
             }
             .navigationTitle("同步和样式")
@@ -231,6 +274,96 @@ struct CaptionSettings: View {
     }
 }
 
+private struct CaptionBrowser: View {
+    let session: Session
+    let closeSheet: () -> Void
+    @State private var query = ""
+
+    private struct Item: Identifiable {
+        let id: Int
+        let cue: Cue
+        let display: String
+        let shiftedStart: Int
+    }
+
+    private var items: [Item] {
+        guard let cues = session.timeline?.cues else { return [] }
+        let mode = session.prefs.style.mode
+        let order = session.entry?.order ?? .automatic
+        let offset = session.offset
+        let all = cues.enumerated().map { index, cue in
+            Item(id: index, cue: cue, display: cue.displayed(mode, order: order),
+                 shiftedStart: max(0, cue.start + offset))
+        }
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return all }
+        return all.filter { $0.display.localizedCaseInsensitiveContains(trimmed) }
+    }
+
+    private var currentIndex: Int? {
+        guard let cues = session.timeline?.cues, !cues.isEmpty else { return nil }
+        if let active = session.active.first, let exact = cues.firstIndex(of: active) {
+            return exact
+        }
+        let target = session.position - session.offset
+        return cues.firstIndex(where: { $0.end > target }) ?? cues.indices.last
+    }
+
+    var body: some View {
+        let rows = items
+        ScrollViewReader { proxy in
+            Group {
+                if rows.isEmpty {
+                    ContentUnavailableView.search(text: query)
+                } else {
+                    List(rows) { item in
+                        let isCurrent = session.active.contains(item.cue)
+                        Button {
+                            session.jump(to: item.cue)
+                            closeSheet()
+                        } label: {
+                            HStack(alignment: .top, spacing: 12) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("#\(item.id + 1)")
+                                        .font(.caption2.monospacedDigit())
+                                        .foregroundStyle(.secondary)
+                                    Text(playbackTime(item.shiftedStart))
+                                        .font(.caption.monospacedDigit().weight(.medium))
+                                        .foregroundStyle(isCurrent ? Color.accentColor : Color.secondary)
+                                }
+                                .frame(minWidth: 52, alignment: .leading)
+                                Text(item.display)
+                                    .foregroundStyle(.primary)
+                                    .multilineTextAlignment(.leading)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                if isCurrent {
+                                    Image(systemName: "speaker.wave.2.fill")
+                                        .font(.caption)
+                                        .foregroundStyle(.tint)
+                                        .accessibilityLabel("当前对白")
+                                }
+                            }
+                            .padding(.vertical, 2)
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .id(item.id)
+                    }
+                }
+            }
+            .navigationTitle("全部字幕")
+            .navigationBarTitleDisplayMode(.inline)
+            .searchable(text: $query, prompt: "搜索对白")
+            .onAppear {
+                if let index = currentIndex {
+                    proxy.scrollTo(index, anchor: .center)
+                }
+            }
+        }
+    }
+}
+
 struct StyleEditor: View {
     @Bindable var prefs: Preferences
     let cue: Cue?
@@ -243,11 +376,22 @@ struct StyleEditor: View {
         verticalSize == .compact ? 96 : min(234, max(120, previewHeight))
     }
 
+    private var strokeBinding: Binding<Double> {
+        Binding(
+            get: { (prefs.style.stroke * 10).rounded() / 10 },
+            set: { prefs.style.stroke = max(0, min(5, ($0 * 10).rounded() / 10)) }
+        )
+    }
+
     private func color(_ binding: Binding<[Double]>) -> Binding<Color> {
         Binding(get: { Color(uiColor: UIColor(rgb: binding.wrappedValue)) }, set: { new in
             var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
             if UIColor(new).getRed(&r, green: &g, blue: &b, alpha: &a) {
-                binding.wrappedValue = [Double(r),Double(g),Double(b)]
+                binding.wrappedValue = [
+                    min(1, max(0, Double(r))),
+                    min(1, max(0, Double(g))),
+                    min(1, max(0, Double(b)))
+                ]
             }
         })
     }
@@ -270,15 +414,23 @@ struct StyleEditor: View {
                     Stepper("字号 \(Int(prefs.style.size))", value: $prefs.style.size, in: 12...54, step: 1)
                     ColorPicker("文字颜色", selection: color($prefs.style.foreground), supportsOpacity: false)
                     ColorPicker("描边颜色", selection: color($prefs.style.outline), supportsOpacity: false)
-                    Stepper("描边 \(prefs.style.stroke.formatted())", value: $prefs.style.stroke, in: 0...5, step: 0.2)
+                    Stepper("描边 \(strokeBinding.wrappedValue.formatted(.number.precision(.fractionLength(0...1))))",
+                            value: strokeBinding, in: 0...5, step: 0.2)
                     Stepper("行距 \(Int(prefs.style.spacing))", value: $prefs.style.spacing, in: 0...24, step: 1)
                 }
-                Section("背景不透明度") {
+                Section("背景不透明度 · \(Int((prefs.style.opacity * 100).rounded()))%") {
                     Slider(value: $prefs.style.opacity)
                         .accessibilityLabel("背景不透明度")
                         .accessibilityIdentifier("captionOpacity")
                 }
-                Section("垂直位置 · 从下到上") { Slider(value: $prefs.style.elevation).accessibilityLabel("字幕位置") }
+                Section {
+                    Slider(value: $prefs.style.elevation).accessibilityLabel("字幕位置")
+                } header: {
+                    let level = Int((prefs.style.elevation * 100).rounded())
+                    Text(level == 0 ? "垂直位置 · 自动" : "垂直位置 · \(level)%")
+                } footer: {
+                    Text("设为自动时，横屏视频在竖屏下会优先将字幕放在底部黑边内。")
+                }
                 Button("恢复字幕默认值", role: .destructive) { reset = true }
                     .confirmationDialog("恢复字幕默认值？", isPresented: $reset, titleVisibility: .visible) {
                         Button("恢复默认", role: .destructive) { prefs.style = CaptionStyle() }

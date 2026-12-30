@@ -72,11 +72,36 @@ struct SeekConfirmation {
     }
 }
 
+enum SleepTimer: Int, CaseIterable, Identifiable, Hashable {
+    case off = 0
+    case minutes15 = 15
+    case minutes30 = 30
+    case minutes45 = 45
+    case minutes60 = 60
+    case endOfVideo = -1
+
+    var id: Int { rawValue }
+    var label: String {
+        switch self {
+        case .off: return "关闭"
+        case .minutes15: return "15 分钟"
+        case .minutes30: return "30 分钟"
+        case .minutes45: return "45 分钟"
+        case .minutes60: return "60 分钟"
+        case .endOfVideo: return "播完当前视频"
+        }
+    }
+}
+
 struct PlaybackRules {
     static func seek(_ requested: Int, duration: Int) -> Int {
         max(0, duration > 0 ? min(duration, requested) : requested)
     }
     static func resume(_ progress: Int, finished: Bool) -> Int { finished ? 0 : max(0, progress) }
+    static func firstCaptionTime(cues: [Cue], offset: Int) -> Int {
+        guard let cue = cues.first(where: { $0.end + offset > 0 }) ?? cues.first else { return 0 }
+        return max(0, cue.start + offset)
+    }
     static func canSwitch(_ failure: Failure, used: Bool) -> Bool { failure == .format && !used }
     static func key(_ url: URL) -> String { url.standardizedFileURL.path }
     static let subtitleTypes = ["srt", "ass", "ssa", "vtt"]

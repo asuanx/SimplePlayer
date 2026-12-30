@@ -60,14 +60,45 @@ struct ImportedText {
     let choices: [DecodedSubtitle]
 }
 
+struct LocalCopy: Identifiable, Hashable {
+    let url: URL
+    let name: String
+    let size: Int64
+    var id: URL { url }
+}
+
 enum LocalFiles {
     static var copies: URL { URL.applicationSupportDirectory.appending(path: "Media", directoryHint: .isDirectory) }
+
+    static func copyDisplayName(_ url: URL) -> String {
+        let name = url.lastPathComponent
+        if name.count > 37,
+           UUID(uuidString: String(name.prefix(36))) != nil,
+           name[name.index(name.startIndex, offsetBy: 36)] == "-" {
+            return String(name.dropFirst(37))
+        }
+        return name
+    }
 
     static func localCopies() throws -> [URL] {
         guard FileManager.default.fileExists(atPath: copies.path) else { return [] }
         return try FileManager.default.contentsOfDirectory(at: copies, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)
             .filter { UUID(uuidString: String($0.lastPathComponent.prefix(36))) != nil }
-            .sorted { String($0.lastPathComponent.dropFirst(37)).localizedStandardCompare(String($1.lastPathComponent.dropFirst(37))) == .orderedAscending }
+            .sorted { copyDisplayName($0).localizedStandardCompare(copyDisplayName($1)) == .orderedAscending }
+    }
+
+    static func localCopyItems() throws -> [LocalCopy] {
+        try localCopies().map { url in
+            let size = Int64((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+            return LocalCopy(url: url, name: copyDisplayName(url), size: max(0, size))
+        }
+    }
+
+    static func deleteCopy(_ url: URL) throws {
+        guard url.deletingLastPathComponent().standardizedFileURL == copies.standardizedFileURL else {
+            throw Failure.permission
+        }
+        try FileManager.default.removeItem(at: url)
     }
 
     static func video(_ url: URL, copy: Bool) throws -> OpenVideo {
@@ -88,7 +119,7 @@ enum LocalFiles {
             if !copy {
                 let local = url.deletingLastPathComponent().standardizedFileURL == copies.standardizedFileURL
                 var ref = try FileRef.make(url, copied: local)
-                if local { ref.name = String(url.lastPathComponent.dropFirst(37)) }
+                if local { ref.name = copyDisplayName(url) }
                 return OpenVideo(access: access, ref: ref)
             }
             var folder = copies
@@ -139,7 +170,7 @@ enum LocalFiles {
         }
     }
 
-    static func subtitle(_ url: URL?, ref: FileRef?, preferred: Charset?) throws -> ImportedText {
+    static func subtitle(_ url: URL?, ref: FileRef?, preferred: Charset?, allCandidates: Bool = false) throws -> ImportedText {
         let root: URL
         if let url { root = url } else if let ref { root = try ref.resolve() } else { throw Failure.permission }
         let access = Access(root, child: ref?.child)
@@ -149,7 +180,7 @@ enum LocalFiles {
             defer { try? handle.close() }
             guard try handle.seekToEnd() <= 32 * 1024 * 1024 else { throw SubtitleFailure.oversized }
             try handle.seek(toOffset: 0)
-            let options = try DecodedSubtitle.read(try handle.readToEnd() ?? Data(), preferred: preferred)
+            let options = try DecodedSubtitle.read(try handle.readToEnd() ?? Data(), preferred: preferred, allCandidates: allCandidates)
             return ImportedText(ref: try ref ?? FileRef.make(root), choices: options)
         }
     }

@@ -12,6 +12,8 @@ struct CompatiblePlayer: View {
     @State private var transportState = TransportVisibility()
     @State private var dragging = false
     @State private var adjusting = false
+    @State private var jumpDelta = 0
+    @State private var jumpToken = 0
 
     private var keepsControls: Bool { voiceOver || switchControl || dragging || !session.playing }
     private var showsControls: Bool { transportState.visible || keepsControls }
@@ -23,6 +25,10 @@ struct CompatiblePlayer: View {
             ZStack {
                 CompatibleSurface(engine: engine, session: session, controls: showsControls ? 66 : 14,
                                   tapped: { transportState.toggle() }, activity: touch, adjusting: { adjusting = $0 },
+                                  jumped: { delta in
+                                      jumpDelta = (jumpDelta == 0 || (jumpDelta > 0) != (delta > 0)) ? delta : jumpDelta + delta
+                                      jumpToken += 1
+                                  },
                                   leaveFullscreen: { expanded = false; touch() }, expanded: expanded)
                     .ignoresSafeArea(.container, edges: expanded ? .all : [])
                 if showsControls && session.phase != .loading {
@@ -41,6 +47,14 @@ struct CompatiblePlayer: View {
                         .padding(.horizontal, 16).padding(.vertical, 10)
                         .background(.regularMaterial, in: Capsule())
                         .allowsHitTesting(false)
+                } else if jumpDelta != 0 {
+                    let forward = jumpDelta > 0
+                    Label(forward ? "+\(jumpDelta) 秒" : "\(jumpDelta) 秒",
+                          systemImage: forward ? "goforward.10" : "gobackward.10")
+                        .font(.headline.monospacedDigit())
+                        .padding(.horizontal, 16).padding(.vertical, 10)
+                        .background(.regularMaterial, in: Capsule())
+                        .allowsHitTesting(false)
                 }
             }
             .foregroundStyle(.white)
@@ -52,6 +66,11 @@ struct CompatiblePlayer: View {
             guard !keepsControls, transportState.visible else { return }
             do { try await Task.sleep(for: .seconds(4)) } catch { return }
             if !keepsControls { transportState.visible = false }
+        }
+        .task(id: jumpToken) {
+            guard jumpDelta != 0 else { return }
+            do { try await Task.sleep(for: .milliseconds(800)) } catch { return }
+            jumpDelta = 0
         }
         .accessibilityAction(.escape) {
             if expanded { expanded = false }

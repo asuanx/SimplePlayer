@@ -17,11 +17,14 @@ import Observation
     var fill = false
     var issue: String?
     var subtitleIssue = false
+    private(set) var failureReason: String?
     var pending: ImportedText?
     private(set) var timeline: Timeline?
     private(set) var active: [Cue] = []
     private(set) var reading = false
     private(set) var captionEvent: UUID?
+    private(set) var sleepTimer = SleepTimer.off
+    private(set) var sleepDeadline: Date?
     var brightness = Double(UIScreen.main.brightness)
     private var originalBrightness: CGFloat?
     private var access: Access?
@@ -36,13 +39,26 @@ import Observation
     private var requestedPlay = true
     private var startPosition: Int?
     private var seeking: Int?
+    private var seekID = UUID()
     private var seekDate = Date.distantPast
     private var entered = Date()
     private var previousIdle = false
     private let audioRoute = AudioRoute()
     private var interrupted = false
     private var resuming: Task<Void, Never>?
+    private var reactivating: UUID?
     private(set) var source: Entry?
+    private var lastOpen: (url: URL?, restore: Entry?, copy: Bool, forceVLC: Bool, fromStart: Bool)?
+
+    private var currentScreen: UIScreen {
+        UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .first(where: { $0.activationState == .foregroundActive })?.screen
+            ?? UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .first?.screen
+            ?? UIScreen.main
+    }
 
     init(_ prefs: Preferences, _ library: Library) {
         self.prefs = prefs
@@ -53,12 +69,31 @@ import Observation
 
     var enabled: Bool { timeline != nil && entry?.disabled == false }
     var offset: Int { entry?.offset ?? 0 }
-    var firstTime: Int { (timeline?.cues.first?.start ?? 0) + offset }
+    var firstTime: Int { PlaybackRules.firstCaptionTime(cues: timeline?.cues ?? [], offset: offset) }
     var playing: Bool { phase == .playing }
+    var canRetry: Bool { lastOpen != nil }
+    var selectedTrackName: String? { tracks.first(where: { $0.id == selected })?.name }
+    var sleepMenuLabel: String {
+        switch sleepTimer {
+        case .off: return "定时停止"
+        case .endOfVideo: return "定时停止 · 播完当前"
+        default:
+            let minutes = sleepDeadline.map { max(1, Int(ceil($0.timeIntervalSinceNow / 60))) } ?? sleepTimer.rawValue
+            return "定时停止 · \(minutes) 分钟"
+        }
+    }
 
-    func open(_ url: URL? = nil, restore: Entry? = nil, copy: Bool = false, forceVLC: Bool = false) {
+    func syncBrightness() {
+        let current = Double(currentScreen.brightness)
+        if abs(brightness - current) > 0.001 { brightness = current }
+    }
+
+    func open(_ url: URL? = nil, restore: Entry? = nil, copy: Bool = false, forceVLC: Bool = false, fromStart: Bool = false) {
         if phase != .idle { close() }
+        syncBrightness()
         source = restore
+        lastOpen = (url, restore, copy, forceVLC, fromStart)
+        failureReason = nil
         generation = UUID()
         let key = generation
         phase = .loading
@@ -78,6 +113,7 @@ import Observation
                 let priorName = record.video.name
                 record.video = opened.ref
                 if restore != nil && record.video.relative != nil { record.video.name = priorName }
+                if fromStart { record.position = 0; record.finished = false }
                 self.entry = record
                 self.source = record
                 self.position = PlaybackRules.resume(record.position, finished: record.finished)
@@ -112,6 +148,16 @@ import Observation
         }
     }
 
+    func retry() {
+        guard let last = lastOpen else { return }
+        if let entry {
+            let current = source ?? entry
+            open(current.video.relative == nil ? last.url : nil, restore: current, forceVLC: last.forceVLC)
+        } else {
+            open(last.url, restore: source ?? last.restore, copy: last.copy, forceVLC: last.forceVLC, fromStart: last.fromStart)
+        }
+    }
+
     private func install(_ next: any PlaybackEngine) {
         engine = next
         entered = Date()
@@ -136,6 +182,7 @@ import Observation
             usedCompatibility = true
             engine?.stop()
             seeking = nil
+            seekID = UUID()
             install(CompatibleEngine(url: access.url))
         } else {
             timer?.invalidate()
@@ -145,6 +192,7 @@ import Observation
             UIApplication.shared.isIdleTimerDisabled = previousIdle
             phase = .failed
             subtitleIssue = false
+            failureReason = failure.localizedDescription
             issue = failure.localizedDescription
         }
     }
@@ -160,12 +208,23 @@ import Observation
                 seeking = nil
                 position = duration
                 active = []
+                if sleepTimer == .endOfVideo {
+                    sleepTimer = .off
+                    sleepDeadline = nil
+                }
                 UIApplication.shared.isIdleTimerDisabled = previousIdle
                 save()
             }
             return
         }
         if engine.length > 0 && duration != engine.length { duration = engine.length }
+        let now = Date()
+        if let deadline = sleepDeadline, now >= deadline {
+            sleepTimer = .off
+            sleepDeadline = nil
+            pause()
+            return
+        }
         if let resume = startPosition {
             if !engine.ready {
                 if requestedPlay && Date().timeIntervalSince(entered) > 30 { switchOrFail(.corrupt) }
@@ -173,10 +232,11 @@ import Observation
             }
             startPosition = nil
             engine.speed = Float(rate)
+            // Re-apply legible track suppression once AVPlayerItem is ready.
+            refreshBoundaries()
             if resume > 0 { seek(resume) }
             if requestedPlay { if !engine.playing { engine.play() } } else { engine.pause() }
         }
-        let now = Date()
         if now.timeIntervalSince(lastTracks) > 1 {
             lastTracks = now
             let current = engine.tracks
@@ -186,6 +246,26 @@ import Observation
         }
         let before = phase
         let running = engine.playing
+        if engine is NativeEngine && running && interrupted && reactivating == nil {
+            let key = generation
+            let attempt = UUID()
+            reactivating = attempt
+            resuming?.cancel()
+            resuming = Task { [weak self] in
+                defer { if self?.reactivating == attempt { self?.reactivating = nil } }
+                guard let self, !Task.isCancelled else { return }
+                do {
+                    try await self.audioRoute.activate()
+                    guard self.generation == key, self.reactivating == attempt, !Task.isCancelled else { return }
+                    self.interrupted = false
+                } catch {
+                    guard self.generation == key, self.reactivating == attempt, !Task.isCancelled else { return }
+                    self.pause()
+                    self.subtitleIssue = false
+                    self.issue = Failure.audioSession.localizedDescription
+                }
+            }
+        }
         if engine is NativeEngine && seeking == nil {
             requestedPlay = running
             if running && abs(Double(engine.speed) - rate) > 0.001 { rate = Double(engine.speed) }
@@ -213,10 +293,13 @@ import Observation
         if phase == .ended {
             position = 0
             phase = .loading
+            refreshCaptions()
             if engine is NativeEngine { seek(0) }
+            else { startPosition = 0 }
         }
         if interrupted {
             resuming?.cancel()
+            reactivating = nil
             let key = generation
             resuming = Task { [weak self] in
                 guard let self, !Task.isCancelled else { return }
@@ -244,6 +327,7 @@ import Observation
 
     func pause() {
         resuming?.cancel()
+        reactivating = nil
         requestedPlay = false
         engine?.pause()
         if phase == .playing { phase = .paused }
@@ -258,32 +342,68 @@ import Observation
 
     func select(_ id: Int) { engine?.select(id); selected = id }
 
+    func setSleepTimer(_ timer: SleepTimer) {
+        sleepTimer = timer
+        sleepDeadline = timer.rawValue > 0 ? Date().addingTimeInterval(TimeInterval(timer.rawValue * 60)) : nil
+    }
+
+    func restart() {
+        guard engine != nil else { return }
+        if phase == .ended {
+            toggle()
+        } else {
+            seek(0)
+            if !playing { toggle() }
+        }
+    }
+
     func seek(_ value: Int) {
         guard let engine else { return }
         let target = PlaybackRules.seek(value, duration: duration)
         if phase == .ended, engine is CompatibleEngine {
-            engine.play()
+            guard duration == 0 || target < duration else { return }
+            startPosition = target
             requestedPlay = true
+            position = target
+            seeking = nil
+            seekID = UUID()
+            phase = .loading
+            entered = Date()
+            refreshCaptions()
+            engine.play()
+            return
+        }
+        if phase == .loading, startPosition != nil {
+            guard duration == 0 || target < duration else { return }
+            startPosition = target
+            position = target
+            seeking = nil
+            seekID = UUID()
+            refreshCaptions()
+            return
         }
         if phase == .ended { phase = .paused }
         position = target
         seeking = target
+        let request = UUID()
+        seekID = request
         seekDate = Date()
         refreshCaptions()
-        engine.seek(target) { [weak self, weak engine] in
-            guard let self, let engine, self.engine === engine, self.seeking == target else { return }
+        engine.seek(target) { [weak self, weak engine] finished in
+            guard let self, let engine, self.engine === engine, self.seeking == target, self.seekID == request else { return }
             self.seeking = nil
             self.position = engine.milliseconds
             self.refreshCaptions()
-            self.save()
+            if finished { self.save() }
         }
         if !requestedPlay && seeking != nil && engine is CompatibleEngine { save() }
     }
 
     func changeBrightness(_ new: Double) {
-        if originalBrightness == nil { originalBrightness = UIScreen.main.brightness }
+        let screen = currentScreen
+        if originalBrightness == nil { originalBrightness = screen.brightness }
         brightness = min(1, max(0, new))
-        UIScreen.main.brightness = CGFloat(brightness)
+        screen.brightness = CGFloat(brightness)
     }
 
     private func save() {
@@ -310,11 +430,12 @@ import Observation
         engine?.stop()
         engine = nil
         access = nil
-        if let originalBrightness { UIScreen.main.brightness = originalBrightness }
+        if let originalBrightness { currentScreen.brightness = originalBrightness }
         originalBrightness = nil
-        brightness = Double(UIScreen.main.brightness)
+        brightness = Double(currentScreen.brightness)
         UIApplication.shared.isIdleTimerDisabled = previousIdle
         resuming?.cancel()
+        reactivating = nil
         interrupted = false
         audioRoute.deactivate()
         phase = .idle
@@ -324,12 +445,17 @@ import Observation
         active = []
         pending = nil
         issue = nil
+        failureReason = nil
         subtitleIssue = false
         usedCompatibility = false
         silent = false
         reading = false
         seeking = nil
+        seekID = UUID()
         startPosition = nil
+        sleepTimer = .off
+        sleepDeadline = nil
+        lastOpen = nil
         tracks = []
         selected = -1
         fill = false
@@ -350,22 +476,26 @@ import Observation
         let key = UUID()
         textGeneration = key
         let name = entry?.video.name ?? ""
-        let path = ref?.key ?? url.map(PlaybackRules.key)
-        let preferred: Charset? = choose || !prefs.history ? nil : path.flatMap { library.charset(for: $0) }
         importing = Task { [weak self] in
             defer { if self?.textGeneration == key { self?.reading = false } }
             do {
-                let result: ImportedText? = try await readOffMain {
-                    var file = ref
-                    if let folder {
-                        guard let match = try LocalFiles.auto(folder, video: name) else { return nil }
-                        file = match
-                    }
-                    return try LocalFiles.subtitle(url, ref: file, preferred: preferred)
+                var file = ref
+                if let folder {
+                    guard let match = try await readOffMain({ try LocalFiles.auto(folder, video: name) }) else { return }
+                    file = match
                 }
-                guard let self, let result, self.textGeneration == key, !Task.isCancelled else { return }
-                if !choose, self.prefs.history, let saved = self.library.charset(for: result.ref.key),
-                   let choice = result.choices.first(where: { $0.charset == saved }) {
+                guard let self, self.textGeneration == key, !Task.isCancelled else { return }
+                let path = file?.key ?? url.map(PlaybackRules.key)
+                let preferred: Charset? = choose || !self.prefs.history ? nil : path.flatMap { self.library.charset(for: $0) }
+                let resolved = file
+                let result = try await readOffMain {
+                    try LocalFiles.subtitle(url, ref: resolved, preferred: preferred, allCandidates: choose)
+                }
+                guard self.textGeneration == key, !Task.isCancelled else { return }
+                if choose {
+                    self.pending = result
+                } else if self.prefs.history, let saved = self.library.charset(for: result.ref.key),
+                          let choice = result.choices.first(where: { $0.charset == saved }) {
                     self.accept(result, choice)
                 } else if result.choices.count == 1 { self.accept(result, result.choices[0]) }
                 else { self.pending = result }
@@ -404,6 +534,12 @@ import Observation
         guard timeline != nil else { return }
         if !enabled { toggleSubtitle() }
         seek(firstTime)
+    }
+
+    func jump(to cue: Cue) {
+        guard timeline != nil else { return }
+        if !enabled { toggleSubtitle() }
+        seek(max(0, cue.start + offset))
     }
 
     func setOrder(_ value: LineOrder) { entry?.order = value; save() }

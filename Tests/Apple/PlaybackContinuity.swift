@@ -133,6 +133,44 @@ final class PlaybackContinuity: XCTestCase {
         XCTAssertEqual(restored.entries.first?.subtitle?.name, "captions.srt")
     }
 
+    @MainActor func testRetryUsesReselectedFileWhenOldCopyIsGone() async throws {
+        let replacement = try scratchDirectory().appendingPathComponent("replacement.mp4")
+        let missing = LocalFiles.copies.appendingPathComponent(UUID().uuidString + "-missing.mp4")
+        var old = Entry(video: try FileRef.make(missing, copied: true))
+        old.position = 6000
+        let session = Session(try preferences(), Library(inMemory: true))
+        defer { session.close() }
+        session.open(replacement, restore: old)
+        try await waitFor { session.phase == .failed }
+        try FileManager.default.copyItem(at: fixture("av.mp4"), to: replacement)
+        session.retry()
+        try await waitFor { session.playing && session.position >= 6000 }
+        session.pause()
+        XCTAssertEqual(session.entry?.id, old.id)
+        XCTAssertNil(session.entry?.video.relative)
+        XCTAssertEqual(session.entry?.video.key, PlaybackRules.key(replacement))
+    }
+
+    @MainActor func testAutomaticMatchHonorsSavedEncoding() async throws {
+        let directory = try scratchDirectory()
+        let subtitle = directory.appendingPathComponent("av.srt")
+        let data = Data("1\n00:00:00,000 --> 00:00:10,000\n中文".utf8)
+        try data.write(to: subtitle)
+        let prefs = try preferences()
+        let folder = try LocalFiles.folder(directory)
+        let matched = try XCTUnwrap(LocalFiles.auto(folder, video: "av.mp4"))
+        prefs.folder = folder
+        let library = Library(inMemory: true)
+        library.rememberCharset(.gb, for: matched.key)
+        let session = Session(prefs, library)
+        defer { session.close() }
+        session.open(fixture("av.mp4"))
+        try await waitFor { session.enabled }
+        XCTAssertEqual(session.entry?.charset, .gb)
+        XCTAssertEqual(library.charset(for: matched.key), .gb)
+        XCTAssertNil(session.pending)
+    }
+
     @MainActor func testRapidSeeksAndPlaybackOffsets() async throws {
         let session = Session(try preferences(), Library(inMemory: true))
         defer { session.close() }
@@ -141,7 +179,7 @@ final class PlaybackContinuity: XCTestCase {
         session.pause()
         session.loadText(url: fixture("captions.srt"))
         try await waitFor { session.enabled }
-        for target in [31500, 2400, 19000, 29000, 200, 16500, 26000, 28500] {
+        for target in [31500, 2400, 19000, 29000, 200, 16500, 28500, 26000, 28500] {
             session.seek(target)
         }
         try await waitFor { session.engine?.milliseconds == 28500 }

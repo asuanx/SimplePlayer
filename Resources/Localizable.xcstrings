@@ -1,6 +1,94 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "+0.5 秒": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "+0.5 秒"
+          }
+        }
+      }
+    },
+    "+1 秒": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "+1 秒"
+          }
+        }
+      }
+    },
+    "-0.5 秒": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "-0.5 秒"
+          }
+        }
+      }
+    },
+    "-1 秒": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "-1 秒"
+          }
+        }
+      }
+    },
+    "15 分钟": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "15 分钟"
+          }
+        }
+      }
+    },
+    "30 分钟": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "30 分钟"
+          }
+        }
+      }
+    },
+    "45 分钟": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "45 分钟"
+          }
+        }
+      }
+    },
+    "60 分钟": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "60 分钟"
+          }
+        }
+      }
+    },
     "不支持此容器或编码。请尝试 H.264 / AAC 视频。": {
       "extractionState": "manual",
       "localizations": {
@@ -45,6 +133,17 @@
         }
       }
     },
+    "仅有一种编码可无错解码此字幕。": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅有一种编码可无错解码此字幕。"
+          }
+        }
+      }
+    },
     "从「文件」打开视频，播放时可单独添加字幕。": {
       "extractionState": "manual",
       "localizations": {
@@ -52,6 +151,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "从「文件」打开视频，播放时可单独添加字幕。"
+          }
+        }
+      }
+    },
+    "从「文件」打开，随时添加字幕。": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "从「文件」打开，随时添加字幕。"
+          }
+        }
+      }
+    },
+    "从头播放": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "从头播放"
           }
         }
       }
@@ -111,6 +232,17 @@
         }
       }
     },
+    "全部字幕": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全部字幕"
+          }
+        }
+      }
+    },
     "关于": {
       "extractionState": "manual",
       "localizations": {
@@ -118,6 +250,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "关于"
+          }
+        }
+      }
+    },
+    "关闭": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "关闭"
           }
         }
       }
@@ -140,6 +283,39 @@
           "stringUnit": {
             "state": "translated",
             "value": "关闭记录后停止保存和展示，已有记录可手动清空。应用锁使用设备认证，不加密「文件」中的原始视频。"
+          }
+        }
+      }
+    },
+    "删除": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "删除"
+          }
+        }
+      }
+    },
+    "删除副本": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "删除副本"
+          }
+        }
+      }
+    },
+    "删除此本机副本？删除后无法恢复，原「文件」中的视频不受影响。": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "删除此本机副本？删除后无法恢复，原「文件」中的视频不受影响。"
           }
         }
       }
@@ -232,6 +408,17 @@
         }
       }
     },
+    "可添加字幕": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "可添加字幕"
+          }
+        }
+      }
+    },
     "同步": {
       "extractionState": "manual",
       "localizations": {
@@ -276,6 +463,17 @@
         }
       }
     },
+    "在「播放调节」双击左右时间可跳转十秒，左侧上下滑动可调亮度。兼容播放时可直接在画面上操作。": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在「播放调节」双击左右时间可跳转十秒，左侧上下滑动可调亮度。兼容播放时可直接在画面上操作。"
+          }
+        }
+      }
+    },
     "垂直位置 · 从下到上": {
       "extractionState": "manual",
       "localizations": {
@@ -283,6 +481,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "垂直位置 · 从下到上"
+          }
+        }
+      }
+    },
+    "垂直位置 · 自动": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "垂直位置 · 自动"
           }
         }
       }
@@ -430,6 +639,28 @@
         }
       }
     },
+    "定时停止": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "定时停止"
+          }
+        }
+      }
+    },
+    "定时停止 · 播完当前": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "定时停止 · 播完当前"
+          }
+        }
+      }
+    },
     "屏幕亮度": {
       "extractionState": "manual",
       "localizations": {
@@ -459,6 +690,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "已开启"
+          }
+        }
+      }
+    },
+    "已播放": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已播放"
           }
         }
       }
@@ -518,6 +760,39 @@
         }
       }
     },
+    "当前对白": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前对白"
+          }
+        }
+      }
+    },
+    "当前编码": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前编码"
+          }
+        }
+      }
+    },
+    "总时长": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "总时长"
+          }
+        }
+      }
+    },
     "恢复字幕默认值": {
       "extractionState": "manual",
       "localizations": {
@@ -569,6 +844,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "恢复默认设置"
+          }
+        }
+      }
+    },
+    "手动输入": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "手动输入"
           }
         }
       }
@@ -628,6 +914,28 @@
         }
       }
     },
+    "搜索对白": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "搜索对白"
+          }
+        }
+      }
+    },
+    "播完当前视频": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "播完当前视频"
+          }
+        }
+      }
+    },
     "播放": {
       "extractionState": "manual",
       "localizations": {
@@ -657,6 +965,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "播放器已锁定"
+          }
+        }
+      }
+    },
+    "播放调节": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "播放调节"
           }
         }
       }
@@ -727,6 +1046,39 @@
         }
       }
     },
+    "无法删除副本": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法删除副本"
+          }
+        }
+      }
+    },
+    "无法加载字幕": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法加载字幕"
+          }
+        }
+      }
+    },
+    "无法启用音频。请结束通话或检查输出设备后重试。": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法启用音频。请结束通话或检查输出设备后重试。"
+          }
+        }
+      }
+    },
     "无法播放": {
       "extractionState": "manual",
       "localizations": {
@@ -745,6 +1097,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "无法解码字幕。请检查编码，或另存为 UTF-8 后重选。"
+          }
+        }
+      }
+    },
+    "无法读取副本，请检查存储空间": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法读取副本，请检查存储空间"
           }
         }
       }
@@ -870,6 +1233,61 @@
         }
       }
     },
+    "本地视频": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本地视频"
+          }
+        }
+      }
+    },
+    "本机副本": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本机副本"
+          }
+        }
+      }
+    },
+    "查看本机副本": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "查看本机副本"
+          }
+        }
+      }
+    },
+    "标为已看完": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "标为已看完"
+          }
+        }
+      }
+    },
+    "标为未看完": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "标为未看完"
+          }
+        }
+      }
+    },
     "正在打开…": {
       "extractionState": "manual",
       "localizations": {
@@ -877,6 +1295,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "正在打开…"
+          }
+        }
+      }
+    },
+    "正数延后，负数提前。每次微调 100 毫秒。": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正数延后，负数提前。每次微调 100 毫秒。"
           }
         }
       }
@@ -892,6 +1321,17 @@
         }
       }
     },
+    "毫秒": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "毫秒"
+          }
+        }
+      }
+    },
     "没有可播放的音轨。可继续观看画面或更换视频。": {
       "extractionState": "manual",
       "localizations": {
@@ -899,6 +1339,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "没有可播放的音轨。可继续观看画面或更换视频。"
+          }
+        }
+      }
+    },
+    "没有本机副本": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没有本机副本"
+          }
+        }
+      }
+    },
+    "浏览全部字幕": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "浏览全部字幕"
           }
         }
       }
@@ -1057,6 +1519,17 @@
         }
       }
     },
+    "视频没有音轨": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "视频没有音轨"
+          }
+        }
+      }
+    },
     "解锁": {
       "extractionState": "manual",
       "localizations": {
@@ -1086,6 +1559,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "记录保存失败"
+          }
+        }
+      }
+    },
+    "设为自动时，横屏视频在竖屏下会优先将字幕放在底部黑边内。": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "设为自动时，横屏视频在竖屏下会优先将字幕放在底部黑边内。"
           }
         }
       }
@@ -1163,6 +1647,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "请选择文字显示正确的一项"
+          }
+        }
+      }
+    },
+    "读取字幕": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "读取字幕"
           }
         }
       }
@@ -1284,6 +1779,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "重新选择编码"
+          }
+        }
+      }
+    },
+    "重试": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重试"
           }
         }
       }

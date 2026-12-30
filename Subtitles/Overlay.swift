@@ -4,6 +4,10 @@ import AVKit
 
 extension UIColor {
     convenience init(rgb: [Double]) {
+        guard rgb.count >= 3 else {
+            self.init(white: 1, alpha: 1)
+            return
+        }
         self.init(red: CGFloat(rgb[0]), green: CGFloat(rgb[1]), blue: CGFloat(rgb[2]), alpha: 1)
     }
 }
@@ -63,6 +67,7 @@ final class CaptionOverlay: UIView {
         label.isAccessibilityElement = true
         border.isAccessibilityElement = false
         border.accessibilityElementsHidden = true
+        border.clipsToBounds = false
         border.layer.shadowOffset = CGSize(width: 0, height: 1)
         border.layer.shadowRadius = 1.6
         border.layer.shadowOpacity = 0.6
@@ -122,8 +127,8 @@ final class CaptionOverlay: UIView {
         paragraph.lineBreakMode = .byWordWrapping
         for cue in values {
             let lines = cue.displayed(style.mode, order: order).components(separatedBy: "\n")
-            let chinese = lines.map { $0.range(of: #"\p{Han}"#, options: .regularExpression) != nil }
-            let pair = lines.count == 2 && chinese[0] != chinese[1]
+            let chinese = lines.map(Cue.isChineseLine)
+            let pair = chinese.contains(true) && chinese.contains(false)
             for (i, text) in lines.enumerated() where !text.isEmpty {
                 let pointSize = pair && !chinese[i] ? max(12, size * 0.84) : size
                 let line = typeset(text, cue: cue, size: pointSize, paragraph: paragraph)
@@ -152,7 +157,7 @@ final class CaptionOverlay: UIView {
         border.attributedText = stroke
         label.attributedText = output
         label.accessibilityLabel = output.string
-        border.isHidden = output.length == 0 || style.stroke == 0
+        border.isHidden = output.length == 0 || style.stroke <= 0.01
         label.isHidden = output.length == 0
         backdrop.isHidden = output.length == 0
         let alpha = traitCollection.accessibilityContrast == .high ? max(style.opacity, 0.65) : style.opacity

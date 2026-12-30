@@ -77,6 +77,7 @@ struct PlaybackAdjustments: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } }
             }
+            .onAppear { session.syncBrightness() }
         }
         .presentationDragIndicator(.visible)
         .presentationDetents(textSize.isAccessibilitySize ? [.large] : [.height(compactHeight), .large])
@@ -112,7 +113,10 @@ private struct AdjustmentTime: View {
             }
             .simultaneousGesture(DragGesture(minimumDistance: 12).onChanged { event in
                 guard session.prefs.gestures, !forward else { return }
-                if start == nil { start = session.brightness }
+                if start == nil {
+                    session.syncBrightness()
+                    start = session.brightness
+                }
                 session.changeBrightness((start ?? 0) - Double(event.translation.height) / 180)
             }.onEnded { _ in start = nil }, including: session.prefs.gestures && !forward ? .all : .none)
     }

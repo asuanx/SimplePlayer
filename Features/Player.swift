@@ -8,6 +8,7 @@ private enum PlaybackPanel: String, Identifiable {
 struct Player: View {
     @Bindable var session: Session
     @State private var picker: Pick?
+    @State private var reselecting = false
     @State private var panel: PlaybackPanel?
     @State private var expanded = false
     @State private var confirmed = false
@@ -36,8 +37,21 @@ struct Player: View {
             if session.phase == .loading {
                 ProgressView("正在打开…").tint(.white).allowsHitTesting(false)
             } else if session.phase == .failed {
-                Button("重新选择文件") { picker = .allVideo }
+                ContentUnavailableView {
+                    Label("无法播放", systemImage: "exclamationmark.triangle")
+                } description: {
+                    if let reason = session.failureReason { Text(reason) }
+                } actions: {
+                    Button("重新选择文件") {
+                        reselecting = true
+                        picker = .allVideo
+                    }
                     .buttonStyle(.borderedProminent).controlSize(.large)
+                    if session.canRetry {
+                        Button("重试") { session.retry() }
+                            .buttonStyle(.bordered).controlSize(.large)
+                    }
+                }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -78,7 +92,9 @@ struct Player: View {
                 if kind == .subtitle || kind == .allText {
                     session.loadText(url: url)
                 } else {
-                    session.open(url, restore: session.phase == .failed ? session.source : nil)
+                    let restoreEntry = reselecting ? session.source : nil
+                    reselecting = false
+                    session.open(url, restore: restoreEntry)
                 }
             }
         }
@@ -91,11 +107,22 @@ struct Player: View {
         .sheet(isPresented: Binding(get: { session.pending != nil }, set: { if !$0 { session.pending = nil } })) {
             if let pending = session.pending { EncodingSheet(session: session, item: pending) }
         }
-        .alert(session.subtitleIssue ? "字幕未更换" : "无法播放",
+        .alert(session.subtitleIssue ? (session.timeline == nil ? "无法加载字幕" : "字幕未更换") : "无法播放",
                isPresented: Binding(get: { session.issue != nil }, set: { if !$0 { session.issue = nil } })) {
             Button("重新选择文件") {
-                picker = session.subtitleIssue ? .allText : .allVideo
+                if session.subtitleIssue {
+                    picker = .allText
+                } else {
+                    reselecting = true
+                    picker = .allVideo
+                }
                 session.subtitleIssue = false
+            }
+            if !session.subtitleIssue && session.canRetry {
+                Button("重试") {
+                    session.subtitleIssue = false
+                    session.retry()
+                }
             }
             Button("取消", role: .cancel) { session.subtitleIssue = false }
         } message: { Text(session.issue ?? "") }
@@ -137,6 +164,15 @@ struct Player: View {
                             Label("跳到首条", systemImage: "backward.end")
                         }
                     }
+                    if session.enabled {
+                        Menu {
+                            Picker("显示方式", selection: Binding(get: { session.prefs.style.mode }, set: { session.prefs.style.mode = $0 })) {
+                                ForEach(Reading.allCases, id: \.self) { Text(LocalizedStringKey($0.rawValue)).tag($0) }
+                            }.pickerStyle(.inline)
+                        } label: {
+                            Label("显示方式 · \(session.prefs.style.mode.rawValue)", systemImage: "text.bubble")
+                        }
+                    }
                     Button { session.loadText(ref: ref, choose: true) } label: {
                         Label("重新选择编码", systemImage: "character.book.closed")
                     }
@@ -171,13 +207,28 @@ struct Player: View {
                         Picker("音轨", selection: Binding(get: { session.selected }, set: session.select)) {
                             ForEach(session.tracks) { track in Text(track.name).tag(track.id) }
                         }.pickerStyle(.inline)
-                    } label: { Label("音轨", systemImage: "waveform") }
+                    } label: {
+                        Label(session.selectedTrackName.map { "音轨 · \($0)" } ?? "音轨", systemImage: "waveform")
+                    }
                 }
                 Toggle(isOn: $session.fill) {
                     Label("填充画面", systemImage: "arrow.up.left.and.down.right.magnifyingglass")
                 }
+                Menu {
+                    Picker("定时停止", selection: Binding(get: { session.sleepTimer }, set: session.setSleepTimer)) {
+                        ForEach(SleepTimer.allCases) { option in Text(LocalizedStringKey(option.label)).tag(option) }
+                    }.pickerStyle(.inline)
+                } label: {
+                    Label(session.sleepMenuLabel, systemImage: "moon.zzz")
+                }
             }
-            Button { picker = .video } label: { Label("打开其他视频", systemImage: "folder") }
+            if session.engine != nil {
+                Button { session.restart() } label: { Label("从头播放", systemImage: "arrow.counterclockwise") }
+            }
+            Button {
+                reselecting = false
+                picker = .video
+            } label: { Label("打开其他视频", systemImage: "folder") }
         } label: {
             Label("更多", systemImage: "ellipsis")
         }

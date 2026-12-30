@@ -55,15 +55,25 @@ struct DecodedSubtitle {
     let charset: Charset
     let timeline: Timeline
 
-    static func read(_ data: Data, preferred: Charset? = nil) throws -> [Self] {
+    static func read(_ data: Data, preferred: Charset? = nil, allCandidates: Bool = false) throws -> [Self] {
         guard data.count <= 32 * 1024 * 1024 else { throw SubtitleFailure.oversized }
         let marks: [([UInt8], Charset)] = [([239,187,191], .utf8), ([255,254], .little), ([254,255], .big)]
         let mark = marks.first { data.starts(with: $0.0) }
         let payload = Data(data.dropFirst(mark?.0.count ?? 0))
+        if !allCandidates, let preferred, preferred != .utf8, mark?.1 != .little, mark?.1 != .big {
+            try Task.checkCancellation()
+            if let text = preferred.decode(payload), let timeline = try? CaptionParser.parse(text) {
+                return [Self(charset: preferred, timeline: timeline)]
+            }
+        }
         let choices: [Charset]
-        if let mark { choices = [mark.1] }
-        else if payload.prefix(256).contains(0) { choices = [.little, .big] }
-        else { choices = [.utf8, .gb, .big5] }
+        if let mark {
+            choices = allCandidates && mark.1 == .utf8 ? [.utf8, .gb, .big5] : [mark.1]
+        } else if payload.prefix(256).contains(0) {
+            choices = [.little, .big]
+        } else {
+            choices = [.utf8, .gb, .big5]
+        }
         var candidates: [Self] = []
         var failure = SubtitleFailure.unreadable
         for encoding in choices {
@@ -74,13 +84,13 @@ struct DecodedSubtitle {
                 if !candidates.contains(where: { $0.timeline.cues == timeline.cues }) {
                     candidates.append(Self(charset: encoding, timeline: timeline))
                 }
-                if encoding == .utf8 { break }
+                if !allCandidates && encoding == .utf8 { break }
             } catch let error as SubtitleFailure {
                 if failure != .drawing { failure = error }
             }
         }
         guard !candidates.isEmpty else { throw failure }
-        if let preferred, let chosen = candidates.first(where: { $0.charset == preferred }) { return [chosen] }
+        if !allCandidates, let preferred, let chosen = candidates.first(where: { $0.charset == preferred }) { return [chosen] }
         return candidates
     }
 }

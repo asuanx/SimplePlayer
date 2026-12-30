@@ -9,6 +9,7 @@ import AVFoundation
     private var curtain: UIWindow?
     private var request: LAContext?
     private var hidden = false
+    var isBackgrounded: Bool { hidden }
 
     init(enabled: Bool) { locked = enabled }
 
@@ -17,11 +18,18 @@ import AVFoundation
         request?.invalidate()
         request = nil
         working = false
+        warning = nil
         locked = enabled
+        let cover = UIViewController()
+        cover.view.backgroundColor = .systemBackground
+        if let curtain {
+            curtain.rootViewController = cover
+            curtain.isHidden = false
+            return
+        }
         guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else { return }
         let window = UIWindow(windowScene: scene)
-        window.rootViewController = UIViewController()
-        window.rootViewController?.view.backgroundColor = .systemBackground
+        window.rootViewController = cover
         window.windowLevel = .alert + 5
         window.isHidden = false
         curtain = window
@@ -37,8 +45,10 @@ import AVFoundation
     }
 
     private func reveal() {
+        let scene = curtain?.windowScene
         curtain?.isHidden = true
         curtain = nil
+        scene?.windows.first(where: { !$0.isHidden })?.makeKey()
     }
 
     func verify(_ done: @escaping () -> Void) {
@@ -137,15 +147,14 @@ struct UnlockView: View {
                 }
             }
             .onChange(of: scene) { _, phase in
-                if phase == .background {
-                    privacy.background(prefs.lock)
-                    session.pause()
+                if phase == .background { handleBackground() }
+                if phase == .active {
+                    privacy.foreground()
+                    session.syncBrightness()
                 }
-                if phase == .active { privacy.foreground() }
             }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
-                session.pause()
-                privacy.background(prefs.lock)
+                handleBackground()
             }
             .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { note in
                 if (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt) == AVAudioSession.InterruptionType.began.rawValue {
@@ -158,5 +167,11 @@ struct UnlockView: View {
                 }
             }
         }
+    }
+
+    private func handleBackground() {
+        guard !privacy.isBackgrounded else { return }
+        session.pause()
+        privacy.background(prefs.lock)
     }
 }

@@ -179,4 +179,52 @@ final class Integration: XCTestCase {
         session.close()
         XCTAssertNil(session.captionEvent)
     }
+
+    @MainActor func testCopyManagementAndLibraryStatus() throws {
+        let sample = Bundle.main.bundleURL.appendingPathComponent("Generated/av.mp4")
+        try XCTSkipUnless(FileManager.default.fileExists(atPath: sample.path), "Use Scripts/test.sh to include synthetic fixtures")
+        let copied = try LocalFiles.video(sample, copy: true)
+        let target = copied.access.url
+        defer { try? FileManager.default.removeItem(at: target) }
+        XCTAssertEqual(LocalFiles.copyDisplayName(target), "av.mp4")
+        XCTAssertEqual(LocalFiles.copyDisplayName(URL(fileURLWithPath: "/tmp/short.mp4")), "short.mp4")
+        let items = try LocalFiles.localCopyItems()
+        let found = try XCTUnwrap(items.first(where: { $0.url == target }))
+        XCTAssertEqual(found.name, "av.mp4")
+        XCTAssertGreaterThan(found.size, 0)
+        XCTAssertThrowsError(try LocalFiles.deleteCopy(sample))
+        let db = Library(inMemory: true)
+        var entry = Entry(video: copied.ref)
+        entry.position = 4000
+        entry.duration = 35000
+        db.save(entry)
+        db.setFinished(entry.id, finished: true)
+        XCTAssertEqual(db.entries.first?.finished, true)
+        db.setFinished(entry.id, finished: false)
+        XCTAssertEqual(db.entries.first?.finished, false)
+        XCTAssertEqual(db.entries.first?.position, 0)
+        try LocalFiles.deleteCopy(target)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: target.path))
+        db.removeByVideoKey("copy/" + target.lastPathComponent)
+        XCTAssertTrue(db.entries.isEmpty)
+    }
+
+    @MainActor func testChooseEncodingOpensPickerAndSafeColorFallback() async throws {
+        let fallback = UIColor(rgb: [])
+        XCTAssertEqual(fallback, UIColor(white: 1, alpha: 1))
+        let session = Session(Preferences(), Library(inMemory: true))
+        defer { session.close() }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".srt")
+        try Data("1\n00:00:01,000 --> 00:00:03,000\n中文字幕".utf8).write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        session.loadText(url: url, choose: true)
+        for _ in 0..<200 where session.reading { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertNotNil(session.pending)
+        XCTAssertTrue(session.pending?.choices.contains(where: { $0.charset == .utf8 }) == true)
+        session.setSleepTimer(.minutes15)
+        XCTAssertEqual(session.sleepTimer, .minutes15)
+        XCTAssertNotNil(session.sleepDeadline)
+        session.setSleepTimer(.off)
+        XCTAssertNil(session.sleepDeadline)
+    }
 }

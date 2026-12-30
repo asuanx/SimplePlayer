@@ -84,6 +84,18 @@ struct Entry: Codable, Identifiable {
         } catch { context.rollback(); failed = true }
     }
 
+    func setFinished(_ id: UUID, finished: Bool) {
+        guard var entry = entries.first(where: { $0.id == id }) else { return }
+        entry.finished = finished
+        entry.position = finished ? max(entry.position, entry.duration) : 0
+        save(entry)
+    }
+
+    func removeByVideoKey(_ key: String) {
+        let ids = entries.filter { $0.video.key == key }.map(\.id)
+        for id in ids { remove(id) }
+    }
+
     func remove(_ id: UUID? = nil) {
         guard let context else { failed = true; return }
         do {

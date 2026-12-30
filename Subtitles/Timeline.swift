@@ -24,29 +24,49 @@ enum LineOrder: String, Codable, CaseIterable {
 }
 
 extension Cue {
+    static func isChineseLine(_ line: String) -> Bool {
+        line.range(of: #"\p{Han}"#, options: .regularExpression) != nil
+            && line.range(of: #"[ぁ-ヿ가-힣]"#, options: .regularExpression) == nil
+    }
+
     func displayed(_ mode: Reading, order: LineOrder) -> String {
         let lines = text.components(separatedBy: "\n")
-        guard lines.count == 2 else { return text }
-        let han = lines.map { $0.range(of: #"\p{Han}"#, options: .regularExpression) != nil }
-        let original: Int
-        switch order {
-        case .original: original = 0
-        case .translation: original = 1
-        case .automatic:
-            guard han[0] != han[1],
-                  lines[han[0] ? 1 : 0].range(of: #"\p{L}"#, options: .regularExpression) != nil,
-                  lines[han[0] ? 0 : 1].range(of: #"[a-zA-Zぁ-ヿ]"#, options: .regularExpression) == nil
-            else { return text }
-            original = han[0] ? 1 : 0
+        guard lines.count >= 2 else { return text }
+        let han = lines.map(Self.isChineseLine)
+        if lines.count == 2 {
+            let original: Int
+            switch order {
+            case .original: original = 0
+            case .translation: original = 1
+            case .automatic:
+                guard han[0] != han[1],
+                      lines[han[0] ? 1 : 0].range(of: #"\p{L}"#, options: .regularExpression) != nil
+                else { return text }
+                original = han[0] ? 1 : 0
+            }
+            let translation = 1 - original
+            let chinese = han[0] != han[1] ? (han[0] ? 0 : 1) : translation
+            switch mode {
+            case .chinese: return lines[chinese]
+            case .original: return lines[original]
+            case .originalFirst: return [lines[original], lines[translation]].joined(separator: "\n")
+            case .translationFirst: return [lines[translation], lines[original]].joined(separator: "\n")
+            case .chineseFirst: return [lines[chinese], lines[1 - chinese]].joined(separator: "\n")
+            }
         }
-        let translation = 1 - original
-        let chinese = han[0] != han[1] ? (han[0] ? 0 : 1) : translation
+        guard order == .automatic else { return text }
+        let transitions = zip(han, han.dropFirst()).filter { $0 != $1 }.count
+        guard transitions == 1 else { return text }
+        let chineseLines = zip(lines, han).filter(\.1).map(\.0)
+        let otherLines = zip(lines, han).filter { !$0.1 }.map(\.0)
+        let otherText = otherLines.joined(separator: "\n")
+        guard otherText.range(of: #"\p{L}"#, options: .regularExpression) != nil else { return text }
+        let chineseText = chineseLines.joined(separator: "\n")
         switch mode {
-        case .chinese: return lines[chinese]
-        case .original: return lines[original]
-        case .originalFirst: return [lines[original], lines[translation]].joined(separator: "\n")
-        case .translationFirst: return [lines[translation], lines[original]].joined(separator: "\n")
-        case .chineseFirst: return [lines[chinese], lines[1 - chinese]].joined(separator: "\n")
+        case .chinese: return chineseText
+        case .original: return otherText
+        case .originalFirst: return [otherText, chineseText].joined(separator: "\n")
+        case .translationFirst, .chineseFirst: return [chineseText, otherText].joined(separator: "\n")
         }
     }
 }

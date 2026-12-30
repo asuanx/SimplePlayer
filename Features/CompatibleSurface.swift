@@ -10,6 +10,7 @@ struct CompatibleSurface: UIViewRepresentable {
     let tapped: () -> Void
     let activity: () -> Void
     let adjusting: (Bool) -> Void
+    let jumped: (Int) -> Void
     let leaveFullscreen: () -> Void
     let expanded: Bool
 
@@ -46,6 +47,7 @@ struct CompatibleSurface: UIViewRepresentable {
             guard let host = gesture.view else { return }
             let delta = gesture.location(in: host).x < host.bounds.midX ? -10000 : 10000
             owner.session.seek(owner.session.position + delta)
+            owner.jumped(delta / 1000)
             owner.activity()
         }
 
@@ -64,6 +66,7 @@ struct CompatibleSurface: UIViewRepresentable {
             switch gesture.state {
             case .began:
                 if owner.session.prefs.gestures && gesture.location(in: host).x < host.bounds.midX {
+                    owner.session.syncBrightness()
                     start = owner.session.brightness
                     owner.adjusting(true)
                 }

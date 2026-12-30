@@ -184,6 +184,73 @@ struct Regression {
         try check(playbackTime(-50) == "0:00")
         try check(playbackTime(61999) == "1:01")
         try check(playbackTime(3600000) == "01:00:00")
+        // Parser edge cases: whitespace cue numbers, whitespace-only VTT NOTE break,
+        // HTML entities, math comparisons, 0/long fractional ms, ASS style negation.
+        let srtEdge = "1\r\n00:00:01 --> 00:00:02.123456\r\n1 < 2 and 3 > 1 &quot;I&#39;m OK&quot;\r\n 2 \r\n00:00:03,000 --> 00:00:04,000\r\nSecond"
+        let parsedEdge = try CaptionParser.parse(srtEdge)
+        try check(parsedEdge.cues.count == 2)
+        try check(parsedEdge.cues[0].start == 1000 && parsedEdge.cues[0].end == 2123)
+        try check(parsedEdge.cues[0].text == "1 < 2 and 3 > 1 \"I'm OK\"")
+        try check(parsedEdge.cues[1].text == "Second")
+        try check(CaptionParser.milliseconds("-0:00:01.00") == nil)
+        try check(CaptionParser.milliseconds("00:00:01.") == nil)
+        let vttNote = "WEBVTT\n\nNOTE comment\n   \n00:01.000 --> 00:02.000\n<00:01.200>Kept &apos;ok&#x27;"
+        let parsedVtt = try CaptionParser.parse(vttNote)
+        try check(parsedVtt.cues.count == 1 && parsedVtt.cues[0].text == "Kept 'ok'")
+        let assEdge = """
+        [V4+ Styles]
+        Format: Name,Fontname,Fontsize,Bold,Italic,Underline
+        Style: *Default,Arial,20,-1,0,0
+        [Events]
+        Format: Start,End,Style,Text
+        Dialogue: 0:00:01.00,0:00:02.00,Default,{\\b0}{comment}{ \\an8 }Plain
+        Dialogue: 0:00:02.00,0:00:03.00,Other,{\\bord2\\b100\\iclip(0,0,10,10)}Thin
+        Dialogue: 0:00:03.00,0:00:04.00,Other,{\\b700}Heavy
+        """
+        let parsedAss = try CaptionParser.parse(assEdge)
+        try check(parsedAss.cues.count == 3 && parsedAss.limitedEffects)
+        try check(parsedAss.cues[0].text == "Plain" && !parsedAss.cues[0].bold)
+        try check(parsedAss.cues[1].text == "Thin" && !parsedAss.cues[1].bold)
+        try check(parsedAss.cues[2].text == "Heavy" && parsedAss.cues[2].bold)
+        // Bilingual edge cases: English words inside Chinese line, JP/KR+ZH, 3-line wrap.
+        let mixedWord = Cue(start: 0, end: 1000, text: "I use an iPhone.\n我用 iPhone。")
+        try check(mixedWord.displayed(.chinese, order: .automatic) == "我用 iPhone。")
+        try check(mixedWord.displayed(.original, order: .automatic) == "I use an iPhone.")
+        try check(mixedWord.displayed(.chineseFirst, order: .automatic) == "我用 iPhone。\nI use an iPhone.")
+        let jpZh = Cue(start: 0, end: 1000, text: "日本語のテスト\n中文字幕测试")
+        try check(jpZh.displayed(.chinese, order: .automatic) == "中文字幕测试")
+        try check(jpZh.displayed(.original, order: .automatic) == "日本語のテスト")
+        let krZh = Cue(start: 0, end: 1000, text: "한국어 테스트\n中文字幕测试")
+        try check(krZh.displayed(.chinese, order: .automatic) == "中文字幕测试")
+        try check(krZh.displayed(.original, order: .automatic) == "한국어 테스트")
+        let multiLine = Cue(start: 0, end: 1000, text: "Do you remember\nwhat day it is?\n你忘了今天是什么日子吗？")
+        try check(multiLine.displayed(.chinese, order: .automatic) == "你忘了今天是什么日子吗？")
+        try check(multiLine.displayed(.original, order: .automatic) == "Do you remember\nwhat day it is?")
+        try check(multiLine.displayed(.chineseFirst, order: .automatic) == "你忘了今天是什么日子吗？\nDo you remember\nwhat day it is?")
+        let interleaved = Cue(start: 0, end: 1000, text: "中文一\nEnglish\n中文二")
+        try check(interleaved.displayed(.chinese, order: .automatic) == interleaved.text)
+        // Manual encoding inspection (allCandidates) and firstCaptionTime with negative offset.
+        let utf8Candidates = try DecodedSubtitle.read(Data(srt.utf8), allCandidates: true)
+        try check(utf8Candidates.contains(where: { $0.charset == .utf8 }))
+        let dual = Data(header.utf8) + Data("中文".utf8)
+        let dualBom = Data([239, 187, 191]) + dual
+        try check(try DecodedSubtitle.read(dual).first?.charset == .utf8)
+        try check(try DecodedSubtitle.read(dual, preferred: .gb).first?.charset == .gb)
+        try check(try DecodedSubtitle.read(dualBom).first?.charset == .utf8)
+        try check(try DecodedSubtitle.read(dualBom, preferred: .gb).first?.charset == .gb)
+        let manual = try DecodedSubtitle.read(dualBom, preferred: .gb, allCandidates: true)
+        try check(manual.contains { $0.charset == .utf8 } && manual.contains { $0.charset == .gb })
+        let onlyUTF8 = Data(header.utf8) + Data("中".utf8)
+        try check(try DecodedSubtitle.read(onlyUTF8, preferred: .gb).first?.charset == .utf8)
+        let utf16Bom = Data([255, 254]) + srt.data(using: .utf16LittleEndian)!
+        try check(try DecodedSubtitle.read(utf16Bom, preferred: .gb).first?.charset == .little)
+        let shiftedCues = [Cue(start: 0, end: 2000, text: "A"), Cue(start: 5000, end: 8000, text: "B")]
+        try check(PlaybackRules.firstCaptionTime(cues: shiftedCues, offset: 3500) == 3500)
+        try check(PlaybackRules.firstCaptionTime(cues: shiftedCues, offset: -1000) == 0)
+        try check(PlaybackRules.firstCaptionTime(cues: shiftedCues, offset: -3000) == 2000)
+        try check(PlaybackRules.firstCaptionTime(cues: [], offset: 1000) == 0)
+        try check(Set(SleepTimer.allCases.map(\.id)).count == SleepTimer.allCases.count)
+        try check(SleepTimer.allCases.allSatisfy { !$0.label.isEmpty })
         return checks
     }
 }
