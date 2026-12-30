@@ -14,6 +14,8 @@ Windows 11 安装 Git、PowerShell 7、Python 3、FFmpeg 和 Swift for Windows�
 
 另一个独立选项 record_ui 只在手动触发时开启。Scripts/capture.py 在 GitHub 托管模拟器上监听三个合成用例的起止信号，用 simctl 录制竖片播放、字幕菜单、同步页面和播放调节的操作，以及 MP4 和 MKV 计时片的连续播放。不录系统文件选择器。只有通过用例的录屏能进入产物。超过单项上限时用系统 AVFoundation 缩小录屏，核对时长后保存。竖片录屏上限 32 MiB，两段计时片各 12 MiB。普通推送不录制。Windows 下载 simulator-results 后可直接打开 portrait-session.mp4、clock-mp4.mp4 和 clock-mkv.mp4。上传失败时等 15 秒再试一次，重试产物名为 simulator-results-retry，不重新编译。
 
+手动复测时可以勾选 concise_report，全部测试和断言照常执行，只上传计时片的首条与问句帧、字幕样式页、故障附件、小屏检查与日志。此选项不影响 record_ui。完整截图检查和离线查看页需要使用未精简的截图集。原始 xcresult 中的附件保持不变。
+
 ### 在 Windows 查看画面与计时
 
 先下载手动运行的产物到 out/ci。用其中的实际运行编号替换下面的「运行编号」。几何检查仅分析生成的测试图。计时检查还需可选的 Python 包 numpy 和 opencv-python，不会在 App 中引入任何依赖。只使用本项目 CI 的合成计时片录屏。

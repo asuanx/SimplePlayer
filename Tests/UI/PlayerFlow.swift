@@ -27,39 +27,63 @@ final class PlayerFlow: XCTestCase {
         XCTAssertTrue(app.navigationBars["播放器"].waitForExistence(timeout: 5))
     }
 
-    @MainActor func testNative() { exercise("av.mp4", continuous: true) }
-    @MainActor func testCompatible() { exercise("av.mkv", force: true, continuous: true) }
+    @MainActor func testNative() { exercise("av.mp4") }
+    @MainActor func testCompatible() { exercise("av.mkv", force: true) }
     @MainActor func testHEVC() { exercise("hevc.mov") }
     @MainActor func testAVI() { exercise("legacy.avi") }
 
-    @MainActor private func exercise(_ name: String, force: Bool = false, continuous: Bool = false) {
+    @MainActor private func exercise(_ name: String, force: Bool = false) {
         let app = launch(name, force: force)
         let first = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "中文字幕测试")).firstMatch
         XCTAssertTrue(first.waitForExistence(timeout: 20))
         XCTAssertTrue(first.label.contains("TEST 123"))
         capture(name + "-intro")
-        if continuous {
-            // Keep the complete clock unobstructed, including the silent gap.
-            XCTAssertTrue(first.waitForNonExistence(timeout: 21))
-            XCTAssertFalse(app.staticTexts["caption"].exists)
-        } else {
-            openAdjustments(app)
-            let forward = app.buttons["adjustForward10"]
-            XCTAssertTrue(forward.waitForExistence(timeout: 5))
-            forward.tap()
-            app.buttons["完成"].tap()
-        }
+        // Let all four fixtures play through the entire blank interval.
+        // A slow XCTest wait for a menu must not skip the short second cue.
+        XCTAssertTrue(first.waitForNonExistence(timeout: 21))
+        XCTAssertFalse(app.staticTexts["caption"].exists)
         let later = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "你忘了今天是什么日子吗？")).firstMatch
         XCTAssertTrue(later.waitForExistence(timeout: 33))
         capture(name + "-29")
-        if continuous {
-            XCTAssertTrue(later.waitForNonExistence(timeout: 7))
-            XCTAssertFalse(app.staticTexts["caption"].exists)
-            return
+        XCTAssertTrue(later.waitForNonExistence(timeout: 7))
+        XCTAssertFalse(app.staticTexts["caption"].exists)
+    }
+
+    @MainActor func testPausedAVIAdjustmentJumps() throws {
+        // Use the automatic fallback path and pause before invoking a menu.
+        // Assert the real media position, independently of the caption timer.
+        let app = launch("legacy.avi")
+        XCTAssertTrue(app.staticTexts["caption"].waitForExistence(timeout: 18))
+        let toggle = app.buttons["compatPlay"]
+        if !toggle.exists { tapPicture(app) }
+        XCTAssertTrue(toggle.waitForExistence(timeout: 4))
+        toggle.tap()
+        let timeline = app.sliders["compatTimeline"]
+        XCTAssertTrue(timeline.waitForExistence(timeout: 5))
+        // Read the same elapsed time that the slider reports to VoiceOver.
+        @MainActor func elapsed() throws -> Int {
+            let value = try XCTUnwrap(timeline.value as? String)
+            let time = try XCTUnwrap(value.components(separatedBy: "，").first)
+            let parts = time.split(separator: ":").compactMap { Int($0) }
+            XCTAssertEqual(parts.count, 2)
+            return parts.reduce(0) { $0 * 60 + $1 }
         }
-        app.buttons["captionsMenu"].tap()
-        app.buttons["关闭字幕"].tap()
-        XCTAssertFalse(later.exists)
+        timeline.adjust(toNormalizedSliderPosition: 0.30)
+        XCTAssertTrue(app.staticTexts["caption"].waitForExistence(timeout: 4))
+        let initial = try elapsed()
+        XCTAssertEqual(initial, 10, accuracy: 2)
+        for (action, target) in [("adjustForward10", initial + 10), ("adjustBack10", initial)] {
+            openAdjustments(app)
+            let button = app.buttons[action]
+            XCTAssertTrue(button.waitForExistence(timeout: 5))
+            button.tap()
+            app.buttons["完成"].tap()
+            XCTAssertTrue(app.navigationBars["播放调节"].waitForNonExistence(timeout: 5))
+            XCTAssertTrue(timeline.waitForExistence(timeout: 5))
+            XCTAssertEqual(try elapsed(), target, accuracy: 1)
+            XCTAssertEqual(app.staticTexts["caption"].exists, target < 15)
+        }
+        XCTAssertTrue(app.staticTexts["caption"].exists)
     }
 
     @MainActor private func openAdjustments(_ app: XCUIApplication) {

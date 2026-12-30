@@ -1,5 +1,6 @@
 """Extract only the views with verified UI state from the small-device pass."""
 import json
+import re
 from pathlib import Path
 import shutil
 import sys
@@ -31,5 +32,29 @@ def export(source: Path, destination: Path):
         raise RuntimeError("Duplicate layout capture")
 
 
+def concise(source: Path, destination: Path):
+    """Keep the actual timing frames, style control and diagnostic evidence."""
+    manifest = json.loads((source / "manifest.json").read_text(encoding="utf8"))
+    destination.mkdir(exist_ok=True, parents=True)
+    retained = 0
+    for test in manifest:
+        chosen = []
+        for item in test["attachments"]:
+            file = source / Path(item["exportedFileName"]).name
+            name = item["suggestedHumanReadableName"].removesuffix(".png")
+            diagnostic = item["isAssociatedWithFailure"] and file.suffix in {".png", ".txt"}
+            evidence = re.search(r"\.(avi|mkv|mp4|mov)-(intro|29)$", name) or name.endswith(".caption-style")
+            if diagnostic or evidence:
+                shutil.copyfile(file, destination / file.name)
+                chosen.append(item)
+                retained += file.stat().st_size
+        test["attachments"] = chosen
+    (destination / "manifest.json").write_text(json.dumps(manifest), encoding="utf8")
+    print("Selected simulator attachments in bytes", retained)
+
+
 if __name__ == "__main__":
-    export(Path(sys.argv[1]), Path(sys.argv[2]))
+    if sys.argv[1] == "--concise":
+        concise(Path(sys.argv[2]), Path(sys.argv[3]))
+    else:
+        export(Path(sys.argv[1]), Path(sys.argv[2]))

@@ -19,7 +19,12 @@ export_screens() {
         xcrun simctl shutdown "$device" || true
     fi
     if [[ -d "$report" ]]; then
-        xcrun xcresulttool export attachments --path "$report" --output-path out/screenshots || echo "Attachments remain in xcresult"
+        if [[ "${CONCISE_REPORT:-0}" == 1 ]]; then
+            xcrun xcresulttool export attachments --path "$report" --output-path "$report-attachments"
+            python3 Scripts/compact.py --concise "$report-attachments" out/screenshots
+        else
+            xcrun xcresulttool export attachments --path "$report" --output-path out/screenshots || echo "Attachments remain in xcresult"
+        fi
     fi
 }
 trap export_screens EXIT

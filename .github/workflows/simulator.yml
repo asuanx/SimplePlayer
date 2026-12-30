@@ -9,6 +9,10 @@ on:
         description: "附加小屏深色、大字与高对比度模拟器检查"
         type: boolean
         default: false
+      concise_report:
+        description: "复测只上传计时片、样式、失败截图和小屏检查，测试范围不变"
+        type: boolean
+        default: false
       record_ui:
         description: "录制竖片操作及 MP4、MKV 合成计时片"
         type: boolean
@@ -41,6 +45,7 @@ jobs:
       - run: bash Scripts/test.sh
         env:
           RECORD_PLAYER: ${{ inputs.record_ui && '1' || '0' }}
+          CONCISE_REPORT: ${{ inputs.concise_report && '1' || '0' }}
       - if: ${{ !cancelled() && inputs.display_checks }}
         run: bash Scripts/display-check.sh
       - if: always()
