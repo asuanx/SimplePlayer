@@ -1,0 +1,14 @@
+clock-mp4.mp4: 1206 x 2622, reported average 52.47 fps
+  frame  146  bilingual expected     0 ms  before  None  first     0  error   +0 ms  match 0.967 margin 0.037
+  frame 1050  blank     expected 15000 ms  before 15033  first 15033  error  +33 ms  match 0.956 margin 0.031
+  frame 1865  question  expected 29000 ms  before 29000  first 29017  error  +17 ms  match 0.957 margin 0.040
+  frame 1991  blank     expected 31180 ms  before 31167  first 31183  error   +3 ms  match 0.959 margin 0.050
+  visible clock 0 to 31800 ms; unrecognized intervening frames 0
+  max observed absolute error 33 ms; target 150 ms
+clock-mkv.mp4: 1206 x 2622, reported average 55.50 fps
+  frame   79  bilingual expected     0 ms  before  None  first     0  error   +0 ms  match 0.973 margin 0.037
+  frame  984  blank     expected 15000 ms  before 15017  first 15017  error  +17 ms  match 0.969 margin 0.045
+  frame 1806  question  expected 29000 ms  before 29000  first 29000  error   +0 ms  match 0.966 margin 0.034
+  frame 1926  blank     expected 31180 ms  before 31167  first 31167  error  -13 ms  match 0.968 margin 0.075
+  visible clock 0 to 32550 ms; unrecognized intervening frames 0
+  max observed absolute error 17 ms; target 150 ms

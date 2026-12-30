@@ -7,6 +7,12 @@
 - 依赖来源、版本和 SHA-256 见 Dependencies.lock.json。优先系统框架。VideoLAN 3.7.5 官方发布为 tar.xz 内的动态 XCFramework，SPM 远程 binaryTarget 要求 zip，直接校验解包，避免引入第三方重打包。已查真机 arm64、模拟器 arm64/x86_64，最低 iOS 9。Noto CJK Sans2.004 的 SC OTF 随包带 OFL 与版权。XcodeGen 仅构建使用。
 - MobileVLCKit 随包保留 COPYING 和版权。分发前对照 LGPL 2.1、所含编解码器及各组件许可，向接收者一并提供准确对应的库源码、补丁、构建脚本和必要的可重链接对象或本应用完整源码、工程、替换动态库及自行签名说明，允许为调试修改库而逆向工程。仅指向上游首页不足以履约。保留用户替换库的权利，检查签名、平台条款和专利适用性，未核清前不分发。字体原样附许可，不单卖，修改遵守保留名称条款。
 
+## 暂停定位
+
+[libVLC 3 的时间事件](https://github.com/videolan/vlc/blob/3.0.x/lib/media_player.c#L350-L366) 只在播放状态发送。会话在暂停时仍把新位置送入解码器，立即刷新字幕、进度和已开启的本地历史。此时显示的是用户请求的时间，旧事件不能用来确认本次跳转。连续操作只保留最后一个请求。解码器明确报告暂停状态下不支持定位时，立即恢复原读数。
+
+开始播放后，SeekConfirmation 使用单调时钟计时。收到不同于旧样本、距离目标不超过 500 毫秒的新时间后，恢复解码器读数。若连续播放三秒仍未收到匹配值，也以实际媒体时间为准，解除等待。再次暂停会重置该计时。播放结束、换片和关闭会清除等待状态。原生路径沿用 AVPlayer 精确定位回调。这里的窗口用于判断异步跳转是否有回报，正常播放时的字幕同步误差另用录屏测量。
+
 ## 显示与布局
 
 NativeSurface 在创建时向 AVPlayerViewController.contentOverlayView 添加不可交互的 CaptionOverlay。KVO 订阅公开的 videoBounds，随 representable 销毁解除。CompatibleSurface 使用解码器的 videoSize、画面尺寸和填充状态驱动同一个排版器。两者在尺寸变化时重新布局，字幕文本和样式不变时不再逐帧排版。CaptionLayout 是与 UIKit 无关的几何计算，Windows 和 XCTest 使用相同代码和输入矩阵。字幕通过 UILabel 的真实换行高度在可用空间内二分查找，精度为半点。按字幕、宽度、可用高度和字号环境更新，正常大小不触发反复探测。

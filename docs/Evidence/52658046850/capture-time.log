@@ -1,0 +1,16 @@
+clock-mp4 2028 decoded frames; non-increasing best effort timestamps at [39], PTS at [39, 2013]
+  Frame 38, capture time 0.908333 s, burned-in time -- ms
+  Frame 39, capture time -0.151667 s, burned-in time -- ms
+  Frame 40, capture time -0.15 s, burned-in time -- ms
+Edge frame 146, burned-in time 0 ms, five consecutive timestamps [5.641667, 5.65, 5.656667, 5.658333, 5.663333]
+Edge frame 1050, burned-in time 15033 ms, five consecutive timestamps [20.791667, 20.808333, 20.825, 20.841667, 20.858333]
+Edge frame 1865, burned-in time 29017 ms, five consecutive timestamps [34.771667, 34.786667, 34.803333, 34.818333, 34.835]
+Edge frame 1991, burned-in time 31183 ms, five consecutive timestamps [36.936667, 36.953333, 36.97, 36.986667, 37.005]
+clock-mkv 1999 decoded frames; non-increasing best effort timestamps at [144], PTS at [144, 207, 226, 230, 236, 240, 291, 338, 961, 1842, 1978]
+Edge frame 79, burned-in time 0 ms, five consecutive timestamps [3.571667, 3.583333, 3.615, 3.653333, 3.67]
+  Frame 143, capture time 4.608333 s, burned-in time 1133 ms
+  Frame 144, capture time 4.415 s, burned-in time 1133 ms
+  Frame 145, capture time 4.425 s, burned-in time 1133 ms
+Edge frame 984, burned-in time 15017 ms, five consecutive timestamps [18.245, 18.255, 18.283333, 18.295, 18.301667]
+Edge frame 1806, burned-in time 29000 ms, five consecutive timestamps [32.226667, 32.238333, 32.258333, 32.271667, 32.283333]
+Edge frame 1926, burned-in time 31167 ms, five consecutive timestamps [34.401667, 34.423333, 34.453333, 34.463333, 34.473333]

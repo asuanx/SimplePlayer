@@ -76,26 +76,49 @@ with tempfile.TemporaryDirectory() as temp:
     folder = Path(temp)
     sample = folder / "fixture.ipa"
     with zipfile.ZipFile(sample,"w") as z:
-        z.writestr("Payload/Test.app/Info.plist", plistlib.dumps(dict(CFBundleIdentifier="local.check",CFBundleVersion="12")))
+        z.writestr("Payload/Test.app/Info.plist", plistlib.dumps(dict(CFBundleIdentifier="local.check",
+                   CFBundleVersion="12", CFBundleShortVersionString="1.1")))
         z.writestr("Payload/Test.app/embedded.mobileprovision", b"test")
     ipa = "https://example.invalid/test.ipa?a=1&b=2"
-    generate(sample, ipa, "https://example.invalid/p.plist?a=b&c=d", folder)
+    manifest = "https://example.invalid/p.plist?a=b&c=d"
+    generate(sample, ipa, manifest, folder)
     entry = plistlib.loads((folder / "manifest.plist").read_bytes())["items"][0]
     assert entry["metadata"]["bundle-version"] == "12" and entry["assets"][0]["url"] == ipa
-    assert "%26c%3Dd" in (folder / "index.html").read_text(encoding="utf8")
-    try:
-        generate(sample, "http://example.invalid", "https://example.invalid", folder)
-        raise AssertionError("HTTP was accepted")
-    except ValueError:
-        pass
+    page = (folder / "index.html").read_text(encoding="utf8")
+    assert "%26c%3Dd" in page and "版本 1.1 · 构建 12" in page and "安装到此设备" in page
+    assert "no-referrer" in page and ipa not in page and "https://" not in page
+    previous = (folder / "manifest.plist").read_bytes()
+    bad_pairs = [(ipa, ipa)]
+    for invalid in ("http://example.invalid", "https://example.invalid#section", "https://@example.invalid",
+                    "https://example.invalid:99999", "https://example.invalid/a b", "https://example.invalid/\n"):
+        bad_pairs.extend([(invalid, manifest), (ipa + "&build=2", invalid)])
+    for first, second in bad_pairs:
+        try:
+            generate(sample, first, second, folder)
+            raise AssertionError("Bad install link was accepted")
+        except ValueError:
+            pass
+        assert (folder / "manifest.plist").read_bytes() == previous
+        assert (folder / "index.html").read_text(encoding="utf8") == page
     env = dict(os.environ, TEAM_ID="TEST", BUNDLE_ID="local.check")
     profile = dict(UUID="12345678-0000-0000-0000-000000000000", TeamIdentifier=["TEST"],
                    ApplicationIdentifierPrefix=["PREFIX"], Platform=["iOS"], ProvisionedDevices=["device"],
+                   DeveloperCertificates=[b"test-only"],
                    Entitlements={"application-identifier":"PREFIX.local.check"},
                    ExpirationDate=dt.datetime(2099,1,1))
     for ok, patch in [(True, {}), (False, {"ProvisionedDevices":[]}), (False, {"ExpirationDate":dt.datetime(2000,1,1)}),
-                      (False, {"TeamIdentifier":["wrong"]}), (False, {"Entitlements":{"application-identifier":"PREFIX.other"}})]:
+                      (False, {"TeamIdentifier":["wrong"]}), (False, {"Entitlements":{"application-identifier":"PREFIX.other"}}),
+                      (False, {"Platform":["tvOS"]}), (False, {"ProvisionsAllDevices": True}),
+                      (False, {"Entitlements":dict(profile["Entitlements"], **{"get-task-allow":True})})]:
         (folder / "profile.plist").write_bytes(plistlib.dumps(dict(profile,**patch)))
         test = subprocess.run([sys.executable, "Scripts/profile.py", temp], env=env, capture_output=True)
         assert (test.returncode == 0) == ok
+    (folder / "profile.plist").write_bytes(plistlib.dumps(profile))
+    fingerprint = hashlib.sha1(b"test-only").hexdigest().upper()
+    for ok, identity in [(True, fingerprint + " Apple Distribution"), (False, ""),
+                         (False, fingerprint + " Apple Development"), (False, "0" * 40 + " Apple Distribution")]:
+        (folder / "identities").write_text(identity, encoding="ascii")
+        test = subprocess.run([sys.executable, "Scripts/profile.py", temp, "--match"], env=env, capture_output=True)
+        assert (test.returncode == 0) == ok
+    print("Local fixtures: 13 invalid URL pairs rejected without overwrite; 8 profile and 4 identity cases passed")
 print("Resources, license files, synthetic archive, static checks, OTA escaping and profile validation OK")

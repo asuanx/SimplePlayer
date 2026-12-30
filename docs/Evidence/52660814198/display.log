@@ -1,0 +1,8 @@
+Display test com.apple.CoreSimulator.SimDeviceType.iPhone-SE-3rd-generation com.apple.CoreSimulator.SimRuntime.iOS-27-2
+dark
+accessibility-large
+enabled
+Test Case '-[SimplePlayerUITests.PlayerFlow testNativeScenery]' passed (23.551 seconds).
+Test Case '-[SimplePlayerUITests.PlayerFlow testPortraitScenery]' passed (31.528 seconds).
+Test Case '-[SimplePlayerUITests.PlayerFlow testSettings]' passed (13.177 seconds).
+** TEST EXECUTE SUCCEEDED **

@@ -1,0 +1,4 @@
+FFmpeg decoded the full video and audio streams (2341484928 bytes).
+Decoded video timestamps checked: 111600
+Swift timeline checks at -1000, 0 and +1000 ms: 334800
+This offline test does not measure iPhone memory, frame presentation or audio output.

@@ -1,0 +1,33 @@
+simulator.log
+Test Case '-[SimplePlayerTests.CoreTests testRegression]' passed (0.123 seconds).
+Test Case '-[SimplePlayerTests.Integration testCaptionOverlayOnRotationAndFill]' passed (0.008 seconds).
+Test Case '-[SimplePlayerTests.Integration testCaptionSelectionAndJump]' passed (1.035 seconds).
+Test Case '-[SimplePlayerTests.Integration testFailedImportKeepsPrevious]' passed (0.030 seconds).
+Test Case '-[SimplePlayerTests.Integration testFolderSelectionAndValidation]' passed (0.021 seconds).
+Test Case '-[SimplePlayerTests.Integration testHistory]' passed (0.015 seconds).
+Test Case '-[SimplePlayerTests.Integration testRealPlaybackAndCleanup]' passed (1.099 seconds).
+Test Case '-[SimplePlayerTests.Integration testRegisteredFont]' passed (0.017 seconds).
+Test Case '-[SimplePlayerTests.PlaybackContinuity testCopyAndDisableHistory]' passed (0.155 seconds).
+Test Case '-[SimplePlayerTests.PlaybackContinuity testEndMarksFinishedAndReopenStartsOver]' passed (1.244 seconds).
+Test Case '-[SimplePlayerTests.PlaybackContinuity testMoveReauthorizeAndReopenLocalStore]' passed (0.284 seconds).
+Test Case '-[SimplePlayerTests.PlaybackContinuity testOpenTenTimesAndReleasePreviousObservers]' passed (1.214 seconds).
+Test Case '-[SimplePlayerTests.PlaybackContinuity testRapidSeeksAndPlaybackOffsets]' passed (1.764 seconds).
+Test Case '-[SimplePlayerUITests.PlayerFlow testAVI]' failed (66.356 seconds).
+Test Case '-[SimplePlayerUITests.PlayerFlow testCaptionEditor]' passed (29.359 seconds).
+Test Case '-[SimplePlayerUITests.PlayerFlow testCaptionToggleAndRestore]' passed (17.032 seconds).
+Test Case '-[SimplePlayerUITests.PlayerFlow testCompatible]' passed (39.663 seconds).
+Test Case '-[SimplePlayerUITests.PlayerFlow testCompatibleScenery]' passed (29.302 seconds).
+Test Case '-[SimplePlayerUITests.PlayerFlow testCompatibleScrubAndGesture]' passed (20.202 seconds).
+Test Case '-[SimplePlayerUITests.PlayerFlow testDamaged]' passed (9.385 seconds).
+Test Case '-[SimplePlayerUITests.PlayerFlow testHEVC]' passed (29.562 seconds).
+Test Case '-[SimplePlayerUITests.PlayerFlow testNative]' passed (39.515 seconds).
+Test Case '-[SimplePlayerUITests.PlayerFlow testNativeFullscreen]' passed (21.117 seconds).
+Test Case '-[SimplePlayerUITests.PlayerFlow testNativeScenery]' passed (20.304 seconds).
+Test Case '-[SimplePlayerUITests.PlayerFlow testPictureFill]' passed (22.660 seconds).
+Test Case '-[SimplePlayerUITests.PlayerFlow testPortraitScenery]' passed (30.639 seconds).
+Test Case '-[SimplePlayerUITests.PlayerFlow testReference]' passed (12.649 seconds).
+Test Case '-[SimplePlayerUITests.PlayerFlow testReturnToLibrary]' passed (19.114 seconds).
+Test Case '-[SimplePlayerUITests.PlayerFlow testSettings]' passed (13.580 seconds).
+Test Case '-[SimplePlayerUITests.PlayerFlow testSubtitlePickerCancellation]' passed (22.373 seconds).
+device-build.log
+** BUILD SUCCEEDED **
