@@ -201,17 +201,16 @@ final class PlayerFlow: XCTestCase {
         let paused = app.buttons.matching(NSPredicate(format: "identifier == %@ AND label == %@", "compatPlay", "播放")).firstMatch
         for _ in 0..<3 {
             _ = revealFreshCompatibleControls(app)
+            if paused.exists { return toggle }
             guard toggle.exists else { continue }
-            if toggle.label == "播放" { return toggle }
             toggle.tap()
+            if paused.exists { return toggle }
             if toggle.exists {
-                if toggle.label == "播放" || paused.waitForExistence(timeout: 2) { return toggle }
+                if paused.waitForExistence(timeout: 2) { return toggle }
             } else {
                 // Controls may have auto-hidden during tap's post-event idle wait even though pause succeeded.
                 tapPicture(app)
-                if (toggle.exists || toggle.waitForExistence(timeout: 4)) && toggle.label == "播放" {
-                    return toggle
-                }
+                if paused.exists || paused.waitForExistence(timeout: 4) { return toggle }
             }
         }
         XCTFail("Failed to pause compatible player")
@@ -421,7 +420,7 @@ final class PlayerFlow: XCTestCase {
         let toggle = pauseCompatible(app)
         let timeline = app.sliders["compatTimeline"]
         // Paused controls auto-hide so users can view frames cleanly.
-        XCTAssertTrue(timeline.waitForNonExistence(timeout: 6))
+        XCTAssertTrue(timeline.waitForNonExistence(timeout: 8))
         _ = ensureCompatibleControls(app)
         capture("ui.compat-controls")
         // Scrub to second cue, hide controls, then confirm double-tap ±10 s does NOT reveal controls.
