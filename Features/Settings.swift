@@ -20,10 +20,16 @@ struct Settings: View {
                     Picker("默认播放速度", selection: $prefs.rate) {
                         ForEach(speeds, id: \.self) { Text(speedLabel($0)).tag($0) }
                     }
+                    Picker("快进/快退步长", selection: $prefs.skipInterval) {
+                        ForEach(PlaybackRules.skipIntervals, id: \.self) { Text("\($0) 秒").tag($0) }
+                    }
+                    Picker("长按倍速", selection: $prefs.longPressSpeed) {
+                        ForEach(PlaybackRules.longPressSpeeds, id: \.self) { Text(speedLabel($0)).tag($0) }
+                    }
                     Toggle("增强手势", isOn: $prefs.gestures)
                 } header: { Text("播放") } footer: {
                     if prefs.gestures {
-                        Text("在「播放调节」双击左右时间可跳转十秒，左侧上下滑动可调亮度。兼容播放时可直接在画面上操作。")
+                        Text("播放时长按画面可临时加速。兼容播放还支持左右双击跳转、横滑定位、左侧竖滑调亮度和双指缩放。")
                     }
                 }
                 Section {
@@ -58,6 +64,9 @@ struct Settings: View {
                             Button("恢复默认", role: .destructive) {
                                 prefs.style = CaptionStyle()
                                 prefs.rate = 1
+                                prefs.skipInterval = 10
+                                prefs.longPressSpeed = 2.0
+                                prefs.showRemainingTime = false
                                 prefs.gestures = true
                                 prefs.folder = nil
                             }
@@ -101,6 +110,15 @@ struct Licenses: View {
 struct EncodingSheet: View {
     let session: Session
     let item: ImportedText
+    var inDrawer = false
+    var onDismiss: (() -> Void)?
+    @Environment(\.dismiss) private var dismiss
+
+    private func close() {
+        session.pending = nil
+        if let onDismiss { onDismiss() } else { dismiss() }
+    }
+
     var body: some View {
         NavigationStack {
             List {
@@ -134,15 +152,67 @@ struct EncodingSheet: View {
                         Text("仅有一种编码可无错解码此字幕。")
                     }
                 }
-            }.navigationTitle("字幕编码")
-                .toolbar { Button("取消") { session.pending = nil } }
+            }
+            .navigationTitle("字幕编码")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button("取消") { close() } }
         }
+        .modifier(DrawerOrSheetPresentation(inDrawer: inDrawer))
+    }
+}
+
+struct ChapterList: View {
+    let session: Session
+    var inDrawer = false
+    var onDismiss: (() -> Void)?
+    @Environment(\.dismiss) private var dismiss
+
+    private func close() {
+        if let onDismiss { onDismiss() } else { dismiss() }
+    }
+
+    var body: some View {
+        NavigationStack {
+            List(session.chapters) { chapter in
+                let isCurrent = chapter.id == session.currentChapterID
+                Button {
+                    session.jumpToChapter(chapter)
+                    close()
+                } label: {
+                    HStack(spacing: 12) {
+                        Text(playbackTime(chapter.startMs))
+                            .font(.subheadline.monospacedDigit())
+                            .foregroundStyle(isCurrent ? Color.accentColor : Color.secondary)
+                            .frame(minWidth: 52, alignment: .leading)
+                        Text(chapter.title)
+                            .foregroundStyle(.primary)
+                            .lineLimit(2)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        if isCurrent {
+                            Image(systemName: "speaker.wave.2.fill")
+                                .font(.caption)
+                                .foregroundStyle(.tint)
+                                .accessibilityLabel("当前章节")
+                        }
+                    }
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+            .navigationTitle("章节")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("完成") { close() } }
+            }
+        }
+        .modifier(DrawerOrSheetPresentation(inDrawer: inDrawer))
     }
 }
 
 private struct CaptionInfo: View {
     let session: Session
-    @Environment(\.dismiss) private var dismiss
+    let closeSheet: () -> Void
 
     var body: some View {
         if let line = session.timeline {
@@ -160,29 +230,42 @@ private struct CaptionInfo: View {
             if session.active.isEmpty {
                 Button {
                     session.jumpToFirstCaption()
-                    dismiss()
+                    closeSheet()
                 } label: { Label("跳到首条", systemImage: "backward.end") }
             }
         }
     }
 }
 
+enum CaptionRoute: Hashable {
+    case style, browser
+}
+
 struct CaptionSettings: View {
     let session: Session
+    @Binding var path: [CaptionRoute]
+    var inDrawer = false
+    var onDismiss: (() -> Void)?
     @Environment(\.dismiss) private var dismiss
     @State private var input = ""
     @FocusState private var editingOffset: Bool
     @State private var invalid = false
     @ScaledMetric(relativeTo: .body) private var previewHeight: CGFloat = 112
+
+    private func close() {
+        if let onDismiss { onDismiss() } else { dismiss() }
+    }
+
     var body: some View {
         @Bindable var prefs = session.prefs
-        NavigationStack {
+        NavigationStack(path: $path) {
             Form {
                 if let cue = session.timeline?.cues.first {
                     Section("首条预览") {
                         CaptionPreview(cues: [cue], style: session.prefs.style, order: session.entry?.order ?? .automatic)
-                            .frame(minHeight: min(previewHeight, 320)).listRowInsets(EdgeInsets())
-                        CaptionInfo(session: session)
+                            .frame(minHeight: inDrawer ? min(previewHeight, 84) : min(previewHeight, 320))
+                            .listRowInsets(EdgeInsets())
+                        CaptionInfo(session: session, closeSheet: close)
                         if let encoding = session.entry?.charset { LabeledContent("编码", value: encoding.rawValue) }
                     }
                 }
@@ -235,21 +318,33 @@ struct CaptionSettings: View {
                     Picker("双语行序", selection: Binding(get: { session.entry?.order ?? .automatic }, set: session.setOrder)) {
                         ForEach(LineOrder.allCases, id: \.self) { Text(LocalizedStringKey($0.rawValue)).tag($0) }
                     }
-                    NavigationLink("字幕样式") {
-                        StyleEditor(prefs: session.prefs, cue: session.timeline?.cues.first, order: session.entry?.order ?? .automatic)
-                    }
-                    .accessibilityIdentifier("openCaptionStyle")
+                    NavigationLink("字幕样式", value: CaptionRoute.style)
+                        .accessibilityIdentifier("openCaptionStyle")
                     if session.timeline != nil {
-                        NavigationLink("浏览全部字幕") {
-                            CaptionBrowser(session: session) { dismiss() }
-                        }
+                        NavigationLink("浏览全部字幕", value: CaptionRoute.browser)
                     }
+                }
+                if session.timeline != nil {
+                    CueNavigationSection(session: session)
                 }
             }
             .navigationTitle("同步和样式")
             .navigationBarTitleDisplayMode(.inline)
+            .navigationDestination(for: CaptionRoute.self) { route in
+                switch route {
+                case .style:
+                    StyleEditor(prefs: session.prefs, cue: session.timeline?.cues.first,
+                                order: session.entry?.order ?? .automatic, liveVideoVisible: inDrawer)
+                case .browser:
+                    CaptionBrowser(session: session, inDrawer: inDrawer) { close() }
+                }
+            }
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button("完成") { close() } }
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    if editingOffset { Button("应用并收起") { apply() } }
+                }
             }
             .onAppear { input = String(session.offset) }
             .onChange(of: session.offset) { _, value in input = String(value) }
@@ -257,7 +352,9 @@ struct CaptionSettings: View {
                 Button("重新输入") { input = String(session.offset) }
             }
         }
+        .modifier(DrawerOrSheetPresentation(inDrawer: inDrawer))
     }
+
     private func apply() {
         if input.isEmpty && session.offset == 0 {
             editingOffset = false
@@ -274,10 +371,52 @@ struct CaptionSettings: View {
     }
 }
 
+private struct CueNavigationSection: View {
+    let session: Session
+
+    var body: some View {
+        Section("对白跳转") {
+            HStack(spacing: 10) {
+                Button {
+                    session.jumpToPreviousCaption()
+                } label: {
+                    Label("上一句", systemImage: "chevron.backward.to.line")
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                }
+                .buttonStyle(.bordered)
+                .disabled(!session.hasPreviousCue)
+                Button {
+                    session.jumpToNextCaption()
+                } label: {
+                    Label("下一句", systemImage: "chevron.forward.to.line")
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                }
+                .buttonStyle(.bordered)
+                .disabled(!session.hasNextCue)
+            }
+        }
+    }
+}
+
+private struct DrawerOrSheetPresentation: ViewModifier {
+    let inDrawer: Bool
+
+    func body(content: Content) -> some View {
+        if inDrawer {
+            content
+        } else {
+            content.presentationDragIndicator(.visible)
+        }
+    }
+}
+
 private struct CaptionBrowser: View {
     let session: Session
+    var inDrawer = false
     let closeSheet: () -> Void
     @State private var query = ""
+    @State private var cachedItems: [Item] = []
+    @State private var building = false
 
     private struct Item: Identifiable {
         let id: Int
@@ -286,18 +425,30 @@ private struct CaptionBrowser: View {
         let shiftedStart: Int
     }
 
-    private var items: [Item] {
-        guard let cues = session.timeline?.cues else { return [] }
-        let mode = session.prefs.style.mode
-        let order = session.entry?.order ?? .automatic
-        let offset = session.offset
-        let all = cues.enumerated().map { index, cue in
-            Item(id: index, cue: cue, display: cue.displayed(mode, order: order),
-                 shiftedStart: max(0, cue.start + offset))
-        }
+    private struct CacheKey: Equatable {
+        let captionEvent: UUID?
+        let count: Int
+        let firstStart: Int
+        let mode: Reading
+        let order: LineOrder
+        let offset: Int
+    }
+
+    private var cacheKey: CacheKey {
+        CacheKey(
+            captionEvent: session.captionEvent,
+            count: session.timeline?.cues.count ?? 0,
+            firstStart: session.timeline?.cues.first?.start ?? -1,
+            mode: session.prefs.style.mode,
+            order: session.entry?.order ?? .automatic,
+            offset: session.offset
+        )
+    }
+
+    private var filteredItems: [Item] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return all }
-        return all.filter { $0.display.localizedCaseInsensitiveContains(trimmed) }
+        guard !trimmed.isEmpty else { return cachedItems }
+        return cachedItems.filter { $0.display.localizedCaseInsensitiveContains(trimmed) }
     }
 
     private var currentIndex: Int? {
@@ -309,11 +460,32 @@ private struct CaptionBrowser: View {
         return cues.firstIndex(where: { $0.end > target }) ?? cues.indices.last
     }
 
+    private static func buildItems(cues: [Cue], mode: Reading, order: LineOrder, offset: Int) async throws -> [Item] {
+        let job = Task.detached(priority: .userInitiated) { () throws -> [Item] in
+            var output: [Item] = []
+            output.reserveCapacity(cues.count)
+            for (index, cue) in cues.enumerated() {
+                if index & 63 == 0 { try Task.checkCancellation() }
+                output.append(Item(
+                    id: index,
+                    cue: cue,
+                    display: cue.displayed(mode, order: order),
+                    shiftedStart: max(0, cue.start + offset)
+                ))
+            }
+            return output
+        }
+        return try await withTaskCancellationHandler(operation: { try await job.value }, onCancel: { job.cancel() })
+    }
+
     var body: some View {
-        let rows = items
+        let rows = filteredItems
+        let hasQuery = !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         ScrollViewReader { proxy in
             Group {
-                if rows.isEmpty {
+                if building && cachedItems.isEmpty {
+                    ProgressView()
+                } else if rows.isEmpty && hasQuery {
                     ContentUnavailableView.search(text: query)
                 } else {
                     List(rows) { item in
@@ -355,9 +527,29 @@ private struct CaptionBrowser: View {
             .navigationTitle("全部字幕")
             .navigationBarTitleDisplayMode(.inline)
             .searchable(text: $query, prompt: "搜索对白")
-            .onAppear {
-                if let index = currentIndex {
-                    proxy.scrollTo(index, anchor: .center)
+            .task(id: cacheKey) {
+                let targetKey = cacheKey
+                guard let cues = session.timeline?.cues, !cues.isEmpty else {
+                    cachedItems = []
+                    building = false
+                    return
+                }
+                let mode = session.prefs.style.mode
+                let order = session.entry?.order ?? .automatic
+                let offset = session.offset
+                building = true
+                do {
+                    let built = try await Self.buildItems(cues: cues, mode: mode, order: order, offset: offset)
+                    guard !Task.isCancelled, cacheKey == targetKey else { return }
+                    cachedItems = built
+                    building = false
+                    if let index = currentIndex {
+                        proxy.scrollTo(index, anchor: .center)
+                    }
+                } catch {
+                    if !Task.isCancelled && cacheKey == targetKey {
+                        building = false
+                    }
                 }
             }
         }
@@ -368,12 +560,14 @@ struct StyleEditor: View {
     @Bindable var prefs: Preferences
     let cue: Cue?
     let order: LineOrder
+    var liveVideoVisible = false
     @State private var reset = false
     @ScaledMetric(relativeTo: .body) private var previewHeight: CGFloat = 146
     @Environment(\.verticalSizeClass) private var verticalSize
 
     private var viewportHeight: CGFloat {
-        verticalSize == .compact ? 96 : min(234, max(120, previewHeight))
+        if liveVideoVisible { return 72 }
+        return verticalSize == .compact ? 96 : min(234, max(120, previewHeight))
     }
 
     private var strokeBinding: Binding<Double> {
@@ -429,7 +623,7 @@ struct StyleEditor: View {
                     let level = Int((prefs.style.elevation * 100).rounded())
                     Text(level == 0 ? "垂直位置 · 自动" : "垂直位置 · \(level)%")
                 } footer: {
-                    Text("设为自动时，横屏视频在竖屏下会优先将字幕放在底部黑边内。")
+                    Text("自动位置优先使用竖屏下方黑边。横屏时，兼容播放在控件隐藏后下移字幕，系统播放会为控制条留出空间。")
                 }
                 Button("恢复字幕默认值", role: .destructive) { reset = true }
                     .confirmationDialog("恢复字幕默认值？", isPresented: $reset, titleVisibility: .visible) {

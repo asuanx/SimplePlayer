@@ -29,6 +29,30 @@ assert select({"iOS-27": [{"name":"iPhone Duo","udid":"a"},{"name":"iPhone 17 Pr
 
 root = Path(__file__).resolve().parents[1]
 os.chdir(root)
+ui = Path("Tests/UI/PlayerFlow.swift").read_text(encoding="utf8")
+ui_tests = set(re.findall(r"\bfunc\s+(test\w+)\s*\(", ui))
+display = Path("Scripts/display-check.sh").read_text(encoding="utf8")
+display_tests = set(re.findall(r"-only-testing:SimplePlayerUITests/PlayerFlow/(\w+)", display))
+assert display_tests and display_tests <= ui_tests, display_tests - ui_tests
+assert CASES.keys() <= ui_tests, CASES.keys() - ui_tests
+print(f"UI test references OK: {len(CASES)} recordings, {len(display_tests)} compact display cases")
+
+def unique_keys(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("Duplicate string catalog key")
+        result[key] = value
+    return result
+
+
+catalog = json.loads(Path("Resources/Localizable.xcstrings").read_text(encoding="utf8"),
+                     object_pairs_hook=unique_keys)
+assert catalog["sourceLanguage"] == "zh-Hans" and catalog["strings"]
+for entry in catalog["strings"].values():
+    unit = entry["localizations"]["zh-Hans"]["stringUnit"]
+    assert unit["state"] == "translated" and unit["value"].strip()
+print(f"Simplified Chinese catalog OK: {len(catalog['strings'])} strings")
 assert Path("SimplePlayer.md").read_bytes() == Path("docs/Requirements.md").read_bytes()
 for doc in ["AGENTS.md", "docs/Acceptance.md", "docs/Build.md", "docs/Design.md", "docs/Architecture.md"]:
     assert Path(doc).stat().st_size > 500
@@ -68,7 +92,7 @@ for name, expected in [
 assert hashlib.sha256(Path("Tests/Art/FirstLight.png").read_bytes()).hexdigest() == \
     "567b7ab06eb5087b081f035e10f0a98c68e38e84795c49d6f4d21e68264a67d4"
 for base in ["App","Storage","Subtitles","Playback","Features"]:
-    for file in Path(base).glob("*.swift"):
+    for file in Path(base).rglob("*.swift"):
         code = file.read_text(encoding="utf8")
         assert not re.search(r"\b(URLSession|WKWebView|NSLog|print|AVSystemController)\b", code), file
         assert not re.search(r"Button\([^)]*\)\s*\{\s*\}", code), file

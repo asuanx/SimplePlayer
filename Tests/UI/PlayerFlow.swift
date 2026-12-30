@@ -66,29 +66,56 @@ final class PlayerFlow: XCTestCase {
         XCTAssertFalse(app.staticTexts["caption"].exists)
     }
 
+    @MainActor private func ensureCompatibleControls(_ app: XCUIApplication) -> XCUIElement {
+        let timeline = app.sliders["compatTimeline"]
+        if !timeline.exists {
+            tapPicture(app)
+            XCTAssertTrue(timeline.waitForExistence(timeout: 4))
+        }
+        return timeline
+    }
+
+    @MainActor private func revealFreshCompatibleControls(_ app: XCUIApplication) -> XCUIElement {
+        let timeline = app.sliders["compatTimeline"]
+        if timeline.exists {
+            tapPicture(app)
+            if !timeline.waitForNonExistence(timeout: 3) {
+                // Controls may have auto-hidden just before the tap and been freshly revealed.
+                return timeline
+            }
+        }
+        if !timeline.exists {
+            tapPicture(app)
+            XCTAssertTrue(timeline.waitForExistence(timeout: 4))
+        }
+        return timeline
+    }
+
     @MainActor func testPausedAVIAdjustmentJumps() async throws {
         // Use the automatic fallback path and pause before seeking.
         // Assert the real media position, independently of the caption timer.
         let app = launch("legacy.avi")
         XCTAssertTrue(app.staticTexts["caption"].waitForExistence(timeout: 18))
         let toggle = pauseCompatible(app)
-        let timeline = app.sliders["compatTimeline"]
-        XCTAssertTrue(timeline.waitForExistence(timeout: 5))
+        let timeline = ensureCompatibleControls(app)
         // Read the same elapsed time that the slider reports to VoiceOver.
         @MainActor func elapsed() throws -> Int {
-            let value = try XCTUnwrap(timeline.value as? String)
+            let activeTimeline = ensureCompatibleControls(app)
+            let value = try XCTUnwrap(activeTimeline.value as? String)
             let time = try XCTUnwrap(value.components(separatedBy: "，").first)
             let parts = time.split(separator: ":").compactMap { Int($0) }
             XCTAssertEqual(parts.count, 2)
             return parts.reduce(0) { $0 * 60 + $1 }
         }
         let initial = try elapsed()
-        try await Task.sleep(for: .seconds(3))
+        // Controls now auto-hide even while paused; wait past idle and confirm hiding.
+        XCTAssertTrue(timeline.waitForNonExistence(timeout: 8))
         XCTAssertEqual(try elapsed(), initial, accuracy: 1)
         XCTAssertTrue((0..<15).contains(initial))
         XCTAssertTrue(app.staticTexts["caption"].exists)
         capture("ui.avi-paused")
         for (action, target) in [("forward10", initial + 10), ("back10", initial)] {
+            _ = ensureCompatibleControls(app)
             let button = app.buttons[action]
             XCTAssertTrue(button.waitForExistence(timeout: 4))
             button.tap()
@@ -101,16 +128,18 @@ final class PlayerFlow: XCTestCase {
         XCTAssertTrue(app.staticTexts["caption"].exists)
         // XCTest performs a physical drag, which is not an exact time seek.
         // Verify that dragging to the middle lands in the 15–29 s quiet gap.
-        timeline.adjust(toNormalizedSliderPosition: 0.50)
+        ensureCompatibleControls(app).adjust(toNormalizedSliderPosition: 0.50)
         XCTAssertTrue(app.staticTexts["caption"].waitForNonExistence(timeout: 5))
         let middle = try elapsed()
         XCTAssertTrue((15..<29).contains(middle), "Unexpected AVI time \(middle)")
         try await Task.sleep(for: .seconds(4))
+        _ = ensureCompatibleControls(app)
         capture("ui.avi-scrub")
         XCTAssertEqual(try elapsed(), middle, accuracy: 1)
         XCTAssertFalse(app.staticTexts["caption"].exists)
         // Wait past the running seek deadline, then read the decoder's
         // advancing position and preserve its burned-in clock for comparison.
+        _ = revealFreshCompatibleControls(app)
         toggle.tap()
         XCTAssertTrue(timeline.waitForNonExistence(timeout: 9))
         tapPicture(app)
@@ -139,7 +168,8 @@ final class PlayerFlow: XCTestCase {
     }
 
     @MainActor private func tapPicture(_ app: XCUIApplication) {
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.27, dy: 0.44)).tap()
+        // Center-upper neutral target avoids the left/right 35% double-tap skip zones and transport bars.
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.36)).tap()
     }
 
     @MainActor private func waitForReceiptToClear(_ app: XCUIApplication) {
@@ -161,9 +191,8 @@ final class PlayerFlow: XCTestCase {
         let paused = app.buttons.matching(NSPredicate(format: "identifier == %@ AND label == %@", "compatPlay", "播放")).firstMatch
         for _ in 0..<2 {
             if paused.exists { return toggle }
-            if toggle.exists { _ = toggle.waitForNonExistence(timeout: 5) }
+            _ = revealFreshCompatibleControls(app)
             if paused.exists { return toggle }
-            if !toggle.exists { tapPicture(app) }
             if toggle.waitForExistence(timeout: 4) {
                 toggle.tap()
                 if paused.waitForExistence(timeout: 4) { return toggle }
@@ -368,14 +397,17 @@ final class PlayerFlow: XCTestCase {
         let app = scene("First Light.mkv", force: true)
         defer { setPortrait() }
         let toggle = pauseCompatible(app)
-        try await Task.sleep(for: .seconds(4))
         let timeline = app.sliders["compatTimeline"]
-        XCTAssertTrue(timeline.exists)
+        // Paused controls auto-hide so users can view frames cleanly.
+        XCTAssertTrue(timeline.waitForNonExistence(timeout: 6))
+        _ = ensureCompatibleControls(app)
         capture("ui.compat-controls")
-        // Scrub and double-tap ±10 s while paused in portrait.
+        // Scrub to second cue, hide controls, then confirm double-tap ±10 s does NOT reveal controls.
         timeline.adjust(toNormalizedSliderPosition: 0.75)
         let later = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "第一缕阳光")).firstMatch
         XCTAssertTrue(later.waitForExistence(timeout: 6))
+        tapPicture(app)
+        XCTAssertTrue(timeline.waitForNonExistence(timeout: 4))
         let earlier = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "天亮时")).firstMatch
         for _ in 0..<2 {
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.18, dy: 0.30)).doubleTap()
@@ -383,33 +415,89 @@ final class PlayerFlow: XCTestCase {
         }
         XCTAssertTrue(earlier.exists)
         XCTAssertFalse(later.exists)
+        XCTAssertFalse(timeline.exists)
         for _ in 0..<2 {
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.82, dy: 0.30)).doubleTap()
             if later.waitForExistence(timeout: 5) { break }
         }
         XCTAssertTrue(later.exists)
+        XCTAssertFalse(timeline.exists)
         // Return near the start so fullscreen playback remains inside the first cue.
-        timeline.adjust(toNormalizedSliderPosition: 0.05)
+        ensureCompatibleControls(app).adjust(toNormalizedSliderPosition: 0.05)
         XCTAssertTrue(earlier.waitForExistence(timeout: 6))
+        _ = ensureCompatibleControls(app)
         app.buttons["compatFullscreen"].tap()
         XCUIDevice.shared.orientation = .landscapeRight
         try await waitForOrientation(app, landscape: true)
-        XCTAssertFalse(app.buttons["captionsMenu"].exists)
         XCTAssertGreaterThan(app.frame.width, app.frame.height)
+        // Unified landscape fullscreen exposes top bar menus with controls and hides them together.
+        _ = ensureCompatibleControls(app)
+        XCTAssertTrue(app.buttons["captionsMenu"].waitForExistence(timeout: 4))
+        XCTAssertTrue(app.buttons["compatBack"].exists)
         capture("ui.compat-fullscreen")
+        // Verify landscape settings open inside the right half-screen split drawer,
+        // keeping the full video and subtitle visible on the leading half.
+        _ = revealFreshCompatibleControls(app)
+        app.buttons["captionsMenu"].tap()
+        let syncItem = app.buttons["同步和样式"]
+        XCTAssertTrue(syncItem.waitForExistence(timeout: 4))
+        syncItem.tap()
+        let drawerBar = app.navigationBars["同步和样式"]
+        XCTAssertTrue(drawerBar.waitForExistence(timeout: 5))
+        XCTAssertGreaterThan(drawerBar.frame.minX, app.frame.width * 0.35)
+        let splitCaption = app.staticTexts["caption"]
+        XCTAssertTrue(splitCaption.exists)
+        XCTAssertLessThanOrEqual(splitCaption.frame.maxX, drawerBar.frame.minX + 4)
+        // Direct tap on the leading video pane dismisses the drawer without a transparent overlay.
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.22, dy: 0.45)).tap()
+        XCTAssertTrue(drawerBar.waitForNonExistence(timeout: 4))
+        // Verify fullscreen lock hides controls and unlocks cleanly.
+        _ = revealFreshCompatibleControls(app)
+        let lockButton = app.buttons["lockScreen"]
+        XCTAssertTrue(lockButton.waitForExistence(timeout: 4))
+        lockButton.tap()
+        XCTAssertTrue(timeline.waitForNonExistence(timeout: 4))
+        XCTAssertTrue(app.buttons["captionsMenu"].waitForNonExistence(timeout: 3))
+        let unlockButton = app.buttons["unlockScreen"]
+        if !unlockButton.exists {
+            tapPicture(app)
+        }
+        XCTAssertTrue(unlockButton.waitForExistence(timeout: 4))
+        XCTAssertFalse(timeline.exists)
+        unlockButton.tap()
+        XCTAssertTrue(timeline.waitForExistence(timeout: 4))
+        // Resume playback and confirm both top bar and bottom bar auto-hide cleanly.
+        _ = revealFreshCompatibleControls(app)
         toggle.tap()
         XCTAssertTrue(toggle.waitForNonExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["captionsMenu"].waitForNonExistence(timeout: 3))
         XCTAssertTrue(app.staticTexts["caption"].exists)
         capture("ui.compat-clean")
         tapPicture(app)
-        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertTrue(app.buttons["captionsMenu"].waitForExistence(timeout: 4))
+        try await Task.sleep(for: .milliseconds(350))
         capture("ui.compat-revealed")
         let full = app.buttons["compatFullscreen"]
         if full.exists { _ = full.waitForNonExistence(timeout: 5) }
         if !full.exists { tapPicture(app) }
         XCTAssertTrue(full.waitForExistence(timeout: 4))
         full.tap()
+        try await waitForOrientation(app, landscape: false)
         XCTAssertTrue(app.buttons["captionsMenu"].waitForExistence(timeout: 5))
+        // Re-enter landscape fullscreen, return directly to Home, and verify the app restores portrait on its own.
+        _ = ensureCompatibleControls(app)
+        XCTAssertTrue(full.waitForExistence(timeout: 4))
+        full.tap()
+        XCUIDevice.shared.orientation = .landscapeRight
+        try await waitForOrientation(app, landscape: true)
+        XCTAssertGreaterThan(app.frame.width, app.frame.height)
+        _ = revealFreshCompatibleControls(app)
+        let backButton = app.buttons["compatBack"]
+        XCTAssertTrue(backButton.waitForExistence(timeout: 4))
+        backButton.tap()
+        XCTAssertTrue(app.navigationBars["播放器"].waitForExistence(timeout: 6))
+        try await waitForOrientation(app, landscape: false)
+        XCTAssertGreaterThan(app.frame.height, app.frame.width)
     }
 
     @MainActor func testDamaged() {

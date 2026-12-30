@@ -1,5 +1,7 @@
 import XCTest
 import UIKit
+import MediaPlayer
+import SwiftData
 @testable import SimplePlayer
 
 final class Integration: XCTestCase {
@@ -136,6 +138,13 @@ final class Integration: XCTestCase {
         overlay.layoutIfNeeded()
         XCTAssertTrue(overlay.bounds.contains(caption.frame))
         XCTAssertLessThan(caption.frame.maxY, overlay.bounds.maxY - 60)
+        let withControlsMaxY = caption.frame.maxY
+        overlay.controls = 0
+        overlay.layoutIfNeeded()
+        XCTAssertTrue(overlay.bounds.contains(caption.frame))
+        XCTAssertGreaterThan(caption.frame.maxY, withControlsMaxY + 40)
+        XCTAssertGreaterThan(caption.frame.maxY, overlay.bounds.maxY - 22)
+        overlay.controls = 66
         var style = CaptionStyle()
         style.mode = .chinese
         style.elevation = 1
@@ -226,5 +235,197 @@ final class Integration: XCTestCase {
         XCTAssertNotNil(session.sleepDeadline)
         session.setSleepTimer(.off)
         XCTAssertNil(session.sleepDeadline)
+    }
+
+    @MainActor func testSpeedBoostCueNavigationAndPreferences() async throws {
+        let domain = "SimplePlayer.Tests." + UUID().uuidString
+        addTeardownBlock { UserDefaults.standard.removePersistentDomain(forName: domain) }
+        let prefs = Preferences(defaults: try XCTUnwrap(UserDefaults(suiteName: domain)))
+        prefs.skipInterval = 15
+        XCTAssertEqual(prefs.skipInterval, 15)
+        prefs.skipInterval = 99
+        XCTAssertEqual(prefs.skipInterval, 10)
+        prefs.skipInterval = 15
+        XCTAssertEqual(prefs.skipInterval, 15)
+        prefs.longPressSpeed = 2.5
+        XCTAssertEqual(prefs.longPressSpeed, 2.5)
+        prefs.showRemainingTime = true
+        XCTAssertTrue(prefs.showRemainingTime)
+
+        let folder = Bundle.main.bundleURL.appendingPathComponent("Generated")
+        let session = Session(prefs, Library(inMemory: true))
+        defer { session.close() }
+        session.open(folder.appendingPathComponent("First Light.mp4"))
+        for _ in 0..<200 where (!session.playing || session.position == 0) && session.phase != .failed {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertTrue(session.playing)
+        XCTAssertEqual(session.skipIntervalMs, 15000)
+        XCTAssertNotNil(session.mediaInfoSummary)
+
+        session.setSpeed(1.25)
+        session.beginSpeedBoost()
+        XCTAssertTrue(session.isSpeedBoosted)
+        XCTAssertEqual(session.boostedRate, 2.5)
+        XCTAssertEqual(session.engine?.speed ?? 0, 2.5, accuracy: 0.01)
+        session.endSpeedBoost()
+        XCTAssertFalse(session.isSpeedBoosted)
+        XCTAssertEqual(session.rate, 1.25, accuracy: 0.01)
+        XCTAssertEqual(session.engine?.speed ?? 0, 1.25, accuracy: 0.01)
+
+        // Pausing during boost must automatically restore the previous speed.
+        session.beginSpeedBoost()
+        XCTAssertTrue(session.isSpeedBoosted)
+        session.pause()
+        XCTAssertFalse(session.isSpeedBoosted)
+        XCTAssertEqual(session.rate, 1.25, accuracy: 0.01)
+
+        session.loadText(url: folder.appendingPathComponent("Lake.srt"))
+        for _ in 0..<160 where session.reading { try await Task.sleep(for: .milliseconds(25)) }
+        let cues = try XCTUnwrap(session.timeline?.cues)
+        XCTAssertEqual(cues.count, 2)
+        let firstCue = try XCTUnwrap(cues.first)
+        let secondCue = try XCTUnwrap(cues.dropFirst().first)
+
+        session.seek(500)
+        for _ in 0..<120 where abs((session.engine?.milliseconds ?? -1) - 500) > 250 || !session.active.contains(firstCue) {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertEqual(session.engine?.milliseconds ?? -1, 500, accuracy: 250)
+        XCTAssertEqual(session.displayPosition, 500, accuracy: 250)
+        XCTAssertTrue(session.active.contains(firstCue))
+        XCTAssertTrue(session.hasNextCue)
+
+        session.jumpToNextCaption()
+        for _ in 0..<120 where abs((session.engine?.milliseconds ?? -1) - secondCue.start) > 250 || !session.active.contains(secondCue) {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertEqual(session.engine?.milliseconds ?? -1, secondCue.start, accuracy: 250)
+        XCTAssertEqual(session.displayPosition, secondCue.start, accuracy: 250)
+        XCTAssertTrue(session.active.contains(secondCue))
+        XCTAssertTrue(session.hasPreviousCue)
+        XCTAssertFalse(session.hasNextCue)
+
+        session.jumpToPreviousCaption()
+        for _ in 0..<120 where abs((session.engine?.milliseconds ?? -1) - firstCue.start) > 250 || !session.active.contains(firstCue) {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertEqual(session.engine?.milliseconds ?? -1, firstCue.start, accuracy: 250)
+        XCTAssertEqual(session.displayPosition, firstCue.start, accuracy: 250)
+        XCTAssertTrue(session.active.contains(firstCue))
+        XCTAssertTrue(session.hasNextCue)
+
+        // Cue repeat lifecycle: preserved while paused, cancelled by offset/subtitle/seek changes.
+        session.toggleCueRepeat()
+        XCTAssertTrue(session.isRepeatingCue)
+        session.pause()
+        XCTAssertTrue(session.isRepeatingCue)
+        XCTAssertFalse(session.playing)
+        session.setOffset(100)
+        XCTAssertFalse(session.isRepeatingCue)
+        session.setOffset(0)
+        for _ in 0..<80 where !session.active.contains(firstCue) {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        session.toggleCueRepeat()
+        XCTAssertTrue(session.isRepeatingCue)
+        session.toggleSubtitle()
+        XCTAssertFalse(session.isRepeatingCue)
+        session.toggleSubtitle()
+        for _ in 0..<80 where !session.active.contains(firstCue) {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        session.toggleCueRepeat()
+        XCTAssertTrue(session.isRepeatingCue)
+        session.seek(1000)
+        XCTAssertFalse(session.isRepeatingCue)
+    }
+
+    @MainActor func testHistorySortOrderAndLoadingMetadataSafety() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = dir.appendingPathComponent("order.store")
+
+        let aURL = dir.appendingPathComponent("a.mp4")
+        let bURL = dir.appendingPathComponent("b.mp4")
+        try Data("stub-a".utf8).write(to: aURL)
+        try Data("stub-b".utf8).write(to: bURL)
+
+        let db = Library(config: ModelConfiguration(url: store, cloudKitDatabase: .none))
+        var older = Entry(video: try FileRef.make(aURL))
+        older.position = 12_000
+        older.duration = 40_000
+        older.updated = Date(timeIntervalSince1970: 1_000)
+        var newer = Entry(video: try FileRef.make(bURL))
+        newer.position = 5_000
+        newer.duration = 40_000
+        newer.updated = Date(timeIntervalSince1970: 2_000)
+        db.save(older)
+        db.save(newer)
+        XCTAssertEqual(db.entries.map(\.id), [newer.id, older.id])
+
+        // setFinished must preserve updated ordering in memory and after disk reload.
+        db.setFinished(older.id, finished: true)
+        XCTAssertEqual(db.entries.map(\.id), [newer.id, older.id])
+        let reloaded = Library(config: ModelConfiguration(url: store, cloudKitDatabase: .none))
+        XCTAssertEqual(reloaded.entries.map(\.id), [newer.id, older.id])
+        XCTAssertEqual(reloaded.entries.first(where: { $0.id == older.id })?.finished, true)
+
+        // Opening a broken/failed video with fromStart must not wipe prior progress
+        // or insert a brand-new broken item into history.
+        let broken = Bundle.main.bundleURL.appendingPathComponent("Generated/broken.mp4")
+        try XCTSkipUnless(FileManager.default.fileExists(atPath: broken.path), "Use Scripts/test.sh to include synthetic fixtures")
+        let domain = "SimplePlayer.Tests." + UUID().uuidString
+        addTeardownBlock { UserDefaults.standard.removePersistentDomain(forName: domain) }
+        let prefs = Preferences(defaults: try XCTUnwrap(UserDefaults(suiteName: domain)))
+
+        let session = Session(prefs, reloaded)
+        defer { session.close() }
+        let preserved = try XCTUnwrap(reloaded.entries.first(where: { $0.id == newer.id }))
+        session.open(broken, restore: preserved, fromStart: true)
+        for _ in 0..<120 where session.phase != .failed {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertEqual(session.phase, .failed)
+        let afterFail = try XCTUnwrap(reloaded.entries.first(where: { $0.id == newer.id }))
+        XCTAssertEqual(afterFail.position, 5_000)
+        XCTAssertFalse(afterFail.finished)
+
+        let countBefore = reloaded.entries.count
+        session.open(broken)
+        for _ in 0..<120 where session.phase != .failed {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertEqual(reloaded.entries.count, countBefore)
+    }
+
+    @MainActor func testBackgroundSuspendsRemoteControlAndBlocksAutoplay() async throws {
+        let sample = Bundle.main.bundleURL.appendingPathComponent("Generated/First Light.mp4")
+        try XCTSkipUnless(FileManager.default.fileExists(atPath: sample.path), "Use Scripts/test.sh to include synthetic fixtures")
+        let domain = "SimplePlayer.Tests." + UUID().uuidString
+        addTeardownBlock { UserDefaults.standard.removePersistentDomain(forName: domain) }
+        let prefs = Preferences(defaults: try XCTUnwrap(UserDefaults(suiteName: domain)))
+        let session = Session(prefs, Library(inMemory: true))
+        defer { session.close() }
+
+        session.open(sample)
+        for _ in 0..<200 where (!session.playing || session.position == 0) && session.phase != .failed {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertTrue(session.playing)
+
+        session.suspendForBackground()
+        XCTAssertFalse(session.playing)
+        XCTAssertNil(MPNowPlayingInfoCenter.default().nowPlayingInfo)
+
+        // While suspended/locked, playback commands must not start playback.
+        session.toggle()
+        XCTAssertFalse(session.playing)
+
+        // Returning to foreground restores eligibility without auto-playing.
+        session.resumeFromForeground()
+        XCTAssertFalse(session.playing)
+        XCTAssertNotNil(MPNowPlayingInfoCenter.default().nowPlayingInfo)
     }
 }

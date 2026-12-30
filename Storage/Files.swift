@@ -14,13 +14,26 @@ struct FileRef: Codable {
                     key: relative.map { "copy/" + $0 } ?? PlaybackRules.key(url))
     }
 
-    func resolve() throws -> URL {
-        if let relative { return LocalFiles.copies.appendingPathComponent(relative) }
+    func resolve() throws -> URL { try resolution().url }
+
+    fileprivate func resolution() throws -> (url: URL, stale: Bool) {
+        if let relative { return (LocalFiles.copies.appendingPathComponent(relative), false) }
         guard let bookmark else { throw Failure.permission }
         var stale = false
         do {
-            return try URL(resolvingBookmarkData: bookmark, options: .withoutUI, relativeTo: nil, bookmarkDataIsStale: &stale)
+            let url = try URL(resolvingBookmarkData: bookmark, options: .withoutUI,
+                              relativeTo: nil, bookmarkDataIsStale: &stale)
+            return (url, stale)
         } catch { throw Failure.permission }
+    }
+
+    // Renew while the caller holds the scope on the root, including directory-based subtitles.
+    fileprivate func renewed(at root: URL) -> Self? {
+        guard let data = try? root.bookmarkData(options: .minimalBookmark,
+                                                includingResourceValuesForKeys: nil, relativeTo: nil) else { return nil }
+        var result = self
+        result.bookmark = data
+        return result
     }
 }
 
@@ -53,6 +66,7 @@ final class Access {
 struct OpenVideo {
     let access: Access
     let ref: FileRef
+    var refreshedBookmark = false
 }
 
 struct ImportedText {
@@ -99,6 +113,13 @@ enum LocalFiles {
             throw Failure.permission
         }
         try FileManager.default.removeItem(at: url)
+    }
+
+    static func video(ref: FileRef) throws -> OpenVideo {
+        let resolved = try ref.resolution()
+        var opened = try video(resolved.url, copy: false)
+        opened.refreshedBookmark = resolved.stale && opened.ref.bookmark != nil
+        return opened
     }
 
     static func video(_ url: URL, copy: Bool) throws -> OpenVideo {
@@ -157,23 +178,34 @@ enum LocalFiles {
         }
     }
 
-    static func auto(_ folder: FileRef, video: String) throws -> FileRef? {
-        let access = Access(try folder.resolve())
+    static func autoMatch(_ folder: FileRef, video: String) throws -> (match: FileRef?, refreshedFolder: FileRef?) {
+        let resolved = try folder.resolution()
+        let access = Access(resolved.url)
         return try access.read { dir in
+            let refreshed = resolved.stale ? folder.renewed(at: resolved.url) : nil
             let files = try FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)
-            guard let match = PlaybackRules.match(files, video: URL(fileURLWithPath: video)) else { return nil }
-            var ref = folder
-            ref.child = match.lastPathComponent
-            ref.name = match.lastPathComponent
-            ref.key = PlaybackRules.key(match)
-            return ref
+            guard let found = PlaybackRules.match(files, video: URL(fileURLWithPath: video)) else {
+                return (nil, refreshed)
+            }
+            var ref = refreshed ?? folder
+            ref.child = found.lastPathComponent
+            ref.name = found.lastPathComponent
+            ref.key = PlaybackRules.key(found)
+            return (ref, refreshed)
         }
     }
 
+    static func auto(_ folder: FileRef, video: String) throws -> FileRef? {
+        try autoMatch(folder, video: video).match
+    }
+
     static func subtitle(_ url: URL?, ref: FileRef?, preferred: Charset?, allCandidates: Bool = false) throws -> ImportedText {
-        let root: URL
-        if let url { root = url } else if let ref { root = try ref.resolve() } else { throw Failure.permission }
-        let access = Access(root, child: ref?.child)
+        let resolved: (url: URL, stale: Bool)
+        if let url { resolved = (url, false) }
+        else if let ref { resolved = try ref.resolution() }
+        else { throw Failure.permission }
+        let access = Access(resolved.url, child: ref?.child)
+        let updatedRef = resolved.stale ? (ref?.renewed(at: resolved.url) ?? ref) : ref
         return try access.read { file in
             guard PlaybackRules.subtitleTypes.contains(file.pathExtension.lowercased()) else { throw Failure.invalidType }
             let handle = try FileHandle(forReadingFrom: file)
@@ -181,7 +213,7 @@ enum LocalFiles {
             guard try handle.seekToEnd() <= 32 * 1024 * 1024 else { throw SubtitleFailure.oversized }
             try handle.seek(toOffset: 0)
             let options = try DecodedSubtitle.read(try handle.readToEnd() ?? Data(), preferred: preferred, allCandidates: allCandidates)
-            return ImportedText(ref: try ref ?? FileRef.make(root), choices: options)
+            return ImportedText(ref: try updatedRef ?? FileRef.make(resolved.url), choices: options)
         }
     }
 }

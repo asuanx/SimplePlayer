@@ -231,4 +231,73 @@ final class PlaybackContinuity: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: target.path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: url.path))
     }
+
+    @MainActor func testCueRepeatLoopAndNativeEndRestart() async throws {
+        let dir = try scratchDirectory()
+        let srt = dir.appendingPathComponent("short-cues.srt")
+        let content = """
+        1
+        00:00:01,000 --> 00:00:02,200
+        第一句复读测试
+
+        2
+        00:00:04,000 --> 00:00:08,000
+        第二句不应进入
+        """
+        try Data(content.utf8).write(to: srt)
+
+        let session = Session(try preferences(), Library(inMemory: true))
+        defer { session.close() }
+        session.open(fixture("av.mp4"))
+        try await waitFor { session.playing && session.duration > 34_000 }
+        session.pause()
+        session.loadText(url: srt)
+        try await waitFor { session.enabled && session.timeline?.cues.count == 2 }
+        let firstCue = try XCTUnwrap(session.timeline?.cues.first)
+
+        session.seek(1200)
+        try await waitFor { abs((session.engine?.milliseconds ?? -1) - 1200) <= 250 && session.active.contains(firstCue) }
+
+        session.toggleCueRepeat()
+        XCTAssertTrue(session.isRepeatingCue)
+        // Paused state keeps cue repeat without auto-playing.
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertFalse(session.playing)
+        XCTAssertTrue(session.isRepeatingCue)
+
+        session.toggle()
+        try await waitFor { session.playing }
+        // Play well past the 2.2s boundary; media time must loop back inside the first cue.
+        try await Task.sleep(for: .milliseconds(2200))
+        XCTAssertTrue(session.isRepeatingCue)
+        XCTAssertTrue(session.playing)
+        XCTAssertLessThan(session.engine?.milliseconds ?? 99_999, 3200)
+
+        session.toggleCueRepeat()
+        XCTAssertFalse(session.isRepeatingCue)
+
+        // Whole-video looping restarts cleanly at end of native playback.
+        session.looping = true
+        session.seek(session.duration - 700)
+        try await waitFor { (session.engine?.milliseconds ?? 0) >= session.duration - 1000 }
+        try await waitFor { session.playing && (session.engine?.milliseconds ?? 99_999) < 4000 }
+        XCTAssertEqual(session.phase, .playing)
+
+        // Sleep timer .endOfVideo takes precedence over looping.
+        session.setSleepTimer(.endOfVideo)
+        session.seek(session.duration - 700)
+        try await waitFor { session.phase == .ended }
+        try await Task.sleep(for: .milliseconds(400))
+        XCTAssertEqual(session.phase, .ended)
+        XCTAssertEqual(session.sleepTimer, .off)
+        XCTAssertFalse(session.playing)
+    }
+
+    func testAutoMatchNoMatchReturnsNilWithoutError() throws {
+        let dir = try scratchDirectory()
+        let folder = try LocalFiles.folder(dir)
+        let result = try LocalFiles.autoMatch(folder, video: "unmatched.mp4")
+        XCTAssertNil(result.match)
+        XCTAssertNil(result.refreshedFolder)
+    }
 }

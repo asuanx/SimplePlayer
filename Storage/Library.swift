@@ -80,7 +80,8 @@ struct Entry: Codable, Identifiable {
             else { context.insert(Watch(id: id, data: data)) }
             try context.save()
             entries.removeAll { $0.id == value.id }
-            entries.insert(value, at: 0)
+            entries.append(value)
+            entries.sort { $0.updated > $1.updated }
         } catch { context.rollback(); failed = true }
     }
 
@@ -132,6 +133,21 @@ struct CaptionStyle: Codable, Equatable {
     var gestures: Bool { didSet { defaults.set(!gestures, forKey: "noGestures") } }
     var lock: Bool { didSet { defaults.set(lock, forKey: "lock") } }
     var rate: Double { didSet { defaults.set(rate, forKey: "rate") } }
+    var skipInterval: Int {
+        didSet {
+            let valid = PlaybackRules.clampSkipInterval(skipInterval)
+            if skipInterval != valid { skipInterval = valid }
+            else { defaults.set(valid, forKey: "skipInterval") }
+        }
+    }
+    var longPressSpeed: Double {
+        didSet {
+            let valid = PlaybackRules.clampLongPressSpeed(longPressSpeed)
+            if abs(longPressSpeed - valid) > 0.001 { longPressSpeed = valid }
+            else { defaults.set(valid, forKey: "longPressSpeed") }
+        }
+    }
+    var showRemainingTime: Bool { didSet { defaults.set(showRemainingTime, forKey: "showRemainingTime") } }
     var folder: FileRef? { didSet { defaults.set(folder.flatMap { try? JSONEncoder().encode($0) }, forKey: "folder") } }
     var style: CaptionStyle { didSet { defaults.set(try? JSONEncoder().encode(style), forKey: "style") } }
 
@@ -141,6 +157,9 @@ struct CaptionStyle: Codable, Equatable {
         gestures = !d.bool(forKey: "noGestures")
         lock = d.bool(forKey: "lock")
         rate = d.object(forKey: "rate") as? Double ?? 1
+        skipInterval = PlaybackRules.clampSkipInterval(d.object(forKey: "skipInterval") as? Int ?? 10)
+        longPressSpeed = PlaybackRules.clampLongPressSpeed(d.object(forKey: "longPressSpeed") as? Double ?? 2.0)
+        showRemainingTime = d.bool(forKey: "showRemainingTime")
         folder = d.data(forKey: "folder").flatMap { try? JSONDecoder().decode(FileRef.self, from: $0) }
         style = d.data(forKey: "style").flatMap { try? JSONDecoder().decode(CaptionStyle.self, from: $0) } ?? CaptionStyle()
     }

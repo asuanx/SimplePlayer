@@ -1,6 +1,6 @@
 # 编译与安装
 
-Windows 11 安装 Git、PowerShell 7、Python 3、FFmpeg 和 Swift for Windows（VS 2022 C++ 工具及 Windows SDK）。根目录运行 pwsh -File Scripts/check.ps1。只检查可移植逻辑、资源和脚本。iOS 需 Mac，使用 xcode-27 镜像的 Xcode 27.2，运行 bash Scripts/generate.sh，再运行 bash Scripts/test.sh。首次下载需访问 GitHub 与 VideoLAN。Bundle ID 在 project.yml 或 BUNDLE_ID 环境变量修改。无 Expo 入口。还可运行 bash Scripts/device-build.sh 验证 arm64 无签名 Release，包括框架嵌入、中文字库和测试样本隔离。此命令不导出 IPA。
+Windows 11 安装 Git、PowerShell 7、Python 3、FFmpeg 和 Swift for Windows（VS 2022 C++ 工具及 Windows SDK）。根目录运行 pwsh -File Scripts/check.ps1。该命令编译可移植逻辑和文件处理代码，使用 Tests/Windows 中的合成文件及授权替身，检查全部 Swift 的语法、资源和脚本。它不验证 Apple 框架类型或真实文件权限。iOS 需 Mac，使用 xcode-27 镜像的 Xcode 27.2，运行 bash Scripts/generate.sh，再运行 bash Scripts/test.sh。首次下载需访问 GitHub 与 VideoLAN。Bundle ID 在 project.yml 或 BUNDLE_ID 环境变量修改。无 Expo 入口。还可运行 bash Scripts/device-build.sh 验证 arm64 无签名 Release，包括框架嵌入、中文字库和测试样本隔离。此命令不导出 IPA。
 
 ## 私有云编译
 

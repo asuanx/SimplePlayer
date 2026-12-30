@@ -7,6 +7,7 @@ import AVFoundation
     var working = false
     var warning: String?
     private var curtain: UIWindow?
+    private weak var previousKeyWindow: UIWindow?
     private var request: LAContext?
     private var hidden = false
     var isBackgrounded: Bool { hidden }
@@ -23,11 +24,15 @@ import AVFoundation
         let cover = UIViewController()
         cover.view.backgroundColor = .systemBackground
         if let curtain {
+            if previousKeyWindow == nil {
+                previousKeyWindow = curtain.windowScene?.windows.first(where: { $0 !== curtain && !$0.isHidden && $0.isKeyWindow && $0.windowLevel == .normal })
+            }
             curtain.rootViewController = cover
             curtain.isHidden = false
             return
         }
         guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else { return }
+        previousKeyWindow = scene.windows.first(where: { !$0.isHidden && $0.isKeyWindow && $0.windowLevel == .normal })
         let window = UIWindow(windowScene: scene)
         window.rootViewController = cover
         window.windowLevel = .alert + 5
@@ -45,10 +50,17 @@ import AVFoundation
     }
 
     private func reveal() {
-        let scene = curtain?.windowScene
-        curtain?.isHidden = true
+        let old = curtain
+        let scene = old?.windowScene
+        let preferred = previousKeyWindow
+        previousKeyWindow = nil
+        old?.isHidden = true
         curtain = nil
-        scene?.windows.first(where: { !$0.isHidden })?.makeKey()
+        if let preferred, preferred !== old, !preferred.isHidden, preferred.windowScene === scene {
+            preferred.makeKey()
+        } else {
+            scene?.windows.first(where: { $0 !== old && !$0.isHidden && $0.windowLevel == .normal })?.makeKey()
+        }
     }
 
     func verify(_ done: @escaping () -> Void) {
@@ -97,10 +109,24 @@ struct UnlockView: View {
 }
 
 @MainActor enum ScreenOrientation {
-    private(set) static var allowed: UIInterfaceOrientationMask = .allButUpsideDown
-    private static var releaseTask: Task<Void, Never>?
+    private(set) static var allowed: UIInterfaceOrientationMask = .portrait
+    private static var pendingTask: Task<Void, Never>?
+    private static var deviceObserver: NSObjectProtocol?
+    private static var generatingNotifications = false
 
     static var isLockedLandscape: Bool { allowed == .landscape }
+
+    private static func beginOrientationNotifications() {
+        guard !generatingNotifications else { return }
+        UIDevice.current.beginGeneratingDeviceOrientationNotifications()
+        generatingNotifications = true
+    }
+
+    private static func endOrientationNotifications() {
+        guard generatingNotifications else { return }
+        UIDevice.current.endGeneratingDeviceOrientationNotifications()
+        generatingNotifications = false
+    }
 
     static var isLandscape: Bool {
         guard let scene = activeScene else { return false }
@@ -129,31 +155,102 @@ struct UnlockView: View {
         }
     }
 
-    static func enterLandscape() {
-        releaseTask?.cancel()
-        releaseTask = nil
-        allowed = .landscape
-        guard let scene = activeScene else { return }
-        notifySupportedOrientations(in: scene)
-        scene.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeRight)) { _ in }
-    }
-
-    static func restorePortrait() {
-        releaseTask?.cancel()
-        allowed = .portrait
-        guard let scene = activeScene else { return }
-        notifySupportedOrientations(in: scene)
-        scene.requestGeometryUpdate(.iOS(interfaceOrientations: .portrait)) { _ in }
-        releaseTask = Task { @MainActor in
-            do { try await Task.sleep(for: .milliseconds(350)) } catch { return }
-            guard !Task.isCancelled, allowed == .portrait else { return }
-            allowed = .allButUpsideDown
-            if let current = activeScene { notifySupportedOrientations(in: current) }
+    private static func cancelPending() {
+        pendingTask?.cancel()
+        pendingTask = nil
+        if let observer = deviceObserver {
+            NotificationCenter.default.removeObserver(observer)
+            deviceObserver = nil
         }
     }
 
-    static func resetIfLocked() {
-        if allowed == .landscape { restorePortrait() }
+    private static func request(_ target: UIInterfaceOrientationMask, in scene: UIWindowScene) {
+        notifySupportedOrientations(in: scene)
+        scene.requestGeometryUpdate(.iOS(interfaceOrientations: target)) { _ in }
+    }
+
+    /// Keep Home and Settings firmly in portrait on iPhone so exiting playback
+    /// never leaves the library stuck sideways or snaps back to landscape.
+    static func lockPortrait() {
+        cancelPending()
+        endOrientationNotifications()
+        allowed = .portrait
+        guard let scene = activeScene else { return }
+        request(.portrait, in: scene)
+        pendingTask = Task { @MainActor in
+            do { try await Task.sleep(for: .milliseconds(160)) } catch { return }
+            guard !Task.isCancelled, allowed == .portrait, isLandscape, let current = activeScene else { return }
+            request(.portrait, in: current)
+        }
+    }
+
+    /// Enable portrait and both landscape orientations while the player is open.
+    static func allowPlayerOrientations() {
+        cancelPending()
+        beginOrientationNotifications()
+        guard allowed != .landscape else { return }
+        allowed = .allButUpsideDown
+        if let scene = activeScene { notifySupportedOrientations(in: scene) }
+    }
+
+    /// Release any forced landscape lock when switching to another video or
+    /// encountering a playback failure inside Player.
+    static func resetForNewVideo() {
+        if allowed == .landscape {
+            exitLandscapeToPortrait()
+        } else {
+            allowPlayerOrientations()
+        }
+    }
+
+    static func enterLandscape() {
+        cancelPending()
+        beginOrientationNotifications()
+        allowed = .landscape
+        guard let scene = activeScene else { return }
+        // UIDeviceOrientation.landscapeRight corresponds to UIInterfaceOrientation.landscapeLeft.
+        let target: UIInterfaceOrientationMask = UIDevice.current.orientation == .landscapeRight
+            ? .landscapeLeft : .landscapeRight
+        request(target, in: scene)
+    }
+
+    /// Return to portrait while staying inside Player. Avoid snapping back to
+    /// landscape if the user is still holding the phone horizontally, but allow
+    /// recovery once turned upright or flipped to the opposite landscape side.
+    static func exitLandscapeToPortrait() {
+        cancelPending()
+        beginOrientationNotifications()
+        allowed = .portrait
+        guard let scene = activeScene else { return }
+        request(.portrait, in: scene)
+        pendingTask = Task { @MainActor in
+            do { try await Task.sleep(for: .milliseconds(160)) } catch { return }
+            guard !Task.isCancelled, allowed == .portrait else { return }
+            if isLandscape, let current = activeScene { request(.portrait, in: current) }
+            do { try await Task.sleep(for: .milliseconds(260)) } catch { return }
+            guard !Task.isCancelled, allowed == .portrait else { return }
+            let exitedPhysical = UIDevice.current.orientation
+            if exitedPhysical == .landscapeLeft || exitedPhysical == .landscapeRight {
+                deviceObserver = NotificationCenter.default.addObserver(
+                    forName: UIDevice.orientationDidChangeNotification,
+                    object: nil,
+                    queue: .main
+                ) { _ in
+                    MainActor.assumeIsolated {
+                        guard allowed == .portrait else { return }
+                        let current = UIDevice.current.orientation
+                        let returnedUpright = current == .portrait || current == .faceUp || current == .faceDown
+                        let flippedOpposite = (exitedPhysical == .landscapeLeft && current == .landscapeRight)
+                            || (exitedPhysical == .landscapeRight && current == .landscapeLeft)
+                        if returnedUpright || flippedOpposite {
+                            allowPlayerOrientations()
+                        }
+                    }
+                }
+            } else {
+                allowPlayerOrientations()
+            }
+        }
     }
 }
 
@@ -189,7 +286,9 @@ struct UnlockView: View {
         #endif
         _prefs = State(initialValue: p)
         _library = State(initialValue: db)
-        _session = State(initialValue: Session(p, db))
+        let s = Session(p, db)
+        s.setPlaybackAllowed(!p.lock)
+        _session = State(initialValue: s)
         _privacy = State(initialValue: Privacy(enabled: p.lock))
     }
 
@@ -204,21 +303,17 @@ struct UnlockView: View {
             }
             .onOpenURL { url in
                 guard url.isFileURL else { return }
-                if privacy.locked { deferred = url }
-                else { session.open(url); showing = true }
+                deferred = url
+                resumeIfAccessible()
             }
             .onChange(of: privacy.locked) { _, locked in
-                if !locked, let deferred {
-                    session.open(deferred)
-                    showing = true
-                    self.deferred = nil
-                }
+                if !locked { resumeIfAccessible() }
             }
             .onChange(of: scene) { _, phase in
                 if phase == .background { handleBackground() }
                 if phase == .active {
                     privacy.foreground()
-                    session.syncBrightness()
+                    resumeIfAccessible()
                 }
             }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
@@ -237,9 +332,21 @@ struct UnlockView: View {
         }
     }
 
+    private func resumeIfAccessible() {
+        guard scene == .active, !privacy.isBackgrounded, !privacy.locked else { return }
+        if let url = deferred {
+            deferred = nil
+            session.resumeFromForeground(restoreBrightness: false)
+            session.open(url)
+            showing = true
+        } else {
+            session.resumeFromForeground()
+        }
+    }
+
     private func handleBackground() {
         guard !privacy.isBackgrounded else { return }
-        session.pause()
+        session.suspendForBackground()
         privacy.background(prefs.lock)
     }
 }

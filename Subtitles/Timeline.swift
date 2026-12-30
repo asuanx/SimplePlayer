@@ -88,19 +88,49 @@ struct Timeline {
         self.skipped = skipped
     }
 
-    func active(at time: Int, offset: Int) -> [Cue] {
-        let t = time - offset
+    private func firstStart(after t: Int) -> Int {
         var lo = 0, hi = cues.count
         while lo < hi {
             let mid = (lo + hi) / 2
             if cues[mid].start <= t { lo = mid + 1 } else { hi = mid }
         }
+        return lo
+    }
+
+    func active(at time: Int, offset: Int) -> [Cue] {
+        let t = time - offset
+        var lo = firstStart(after: t)
         var result: [Cue] = []
         while lo > 0 && ends[lo - 1] > t {
             lo -= 1
             if cues[lo].end > t { result.append(cues[lo]) }
         }
         return result.reversed()
+    }
+
+    func previousCue(before time: Int, offset: Int) -> Cue? {
+        let t = time - offset
+        var index = firstStart(after: t)
+        // During the first second of the current group go back one start,
+        // even if the preceding line was shorter than one second.
+        if index > 0 {
+            let start = cues[index - 1].start
+            if t - start <= 1000 {
+                var first = index - 1
+                while first > 0 && cues[first - 1].start == start { first -= 1 }
+                if cues[first..<index].contains(where: { $0.end > t }) { index = first }
+            }
+        }
+        while index > 0 && ends[index - 1] + offset > 0 {
+            index -= 1
+            if cues[index].end + offset > 0 { return cues[index] }
+        }
+        return cues.first(where: { $0.end + offset > 0 })
+    }
+
+    func nextCue(after time: Int, offset: Int) -> Cue? {
+        let index = firstStart(after: time - offset)
+        return index < cues.count ? cues[index] : nil
     }
 }
 

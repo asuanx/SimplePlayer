@@ -3,9 +3,19 @@ import Foundation
 /// Both renderers supply their actual visible picture in local coordinates.
 /// The default is below a wide picture when both lines fit in the letterbox.
 enum CaptionLayout {
+    private static func edgeInset(in safe: CGRect) -> CGFloat {
+        min(4, safe.height * 0.02)
+    }
+
     private static func bottomLimit(safe: CGRect, controls: CGFloat) -> CGFloat {
-        let inset = min(8, safe.height * 0.05)
+        let inset = edgeInset(in: safe)
         return safe.maxY - max(inset, min(controls, safe.height * 0.32))
+    }
+
+    static func effectiveLandscapeControls(_ controls: CGFloat, bottomSafeInset: CGFloat,
+                                           includesSafeArea: Bool) -> CGFloat {
+        guard includesSafeArea, controls > 4 else { return controls }
+        return max(0, controls - max(0, bottomSafeInset))
     }
 
     private static func below(_ visible: CGRect, in safe: CGRect) -> CGFloat {
@@ -35,7 +45,7 @@ enum CaptionLayout {
     static func frame(content: CGSize, safe: CGRect, picture: CGRect, controls: CGFloat,
                       elevation: Double, preview: Bool = false) -> CGRect {
         guard safe.width > 0, safe.height > 0 else { return .zero }
-        let inset = min(8, safe.height * 0.05)
+        let inset = edgeInset(in: safe)
         let top = safe.minY + inset
         let bottom = bottomLimit(safe: safe, controls: controls)
         let height = min(ceil(content.height), max(0, bottom - top))
@@ -47,7 +57,10 @@ enum CaptionLayout {
             if start + height <= bottom {
                 y = start
             } else {
-                let inside = visible.maxY - min(22, visible.height * 0.06)
+                let margin = controls <= 12
+                    ? min(6, visible.height * 0.02)
+                    : min(12, visible.height * 0.04)
+                let inside = visible.maxY - margin
                 y = min(inside, bottom) - height
             }
         }

@@ -8,13 +8,33 @@ import Observation
     private(set) var engine: (any PlaybackEngine)?
     private(set) var entry: Entry?
     private(set) var phase = Phase.idle
-    private(set) var position = 0
+    @ObservationIgnored private(set) var position = 0
+    private(set) var displayPosition = 0
     private(set) var duration = 0
+    private(set) var hasPreviousCue = false
+    private(set) var hasNextCue = false
+    private(set) var currentChapterID: Int?
     private(set) var rate = 1.0
+    private(set) var isSpeedBoosted = false
+    private(set) var boostedRate = 2.0
+    var looping = false
+    private(set) var cueRepeatRange: ClosedRange<Int>?
+    var isRepeatingCue: Bool { cueRepeatRange != nil }
+    var currentRepeatRange: ClosedRange<Int>? {
+        guard enabled, engine != nil, sleepTimer != .endOfVideo,
+              phase == .playing || phase == .paused else { return nil }
+        return PlaybackRules.cueRepeatRange(cues: active, offset: offset, duration: duration)
+    }
+    private(set) var chapters: [Chapter] = []
+    private(set) var audioDelayMs = 0
     private(set) var tracks: [SoundTrack] = []
     private(set) var selected = -1
     private(set) var silent = false
-    var fill = false
+    var fill = false {
+        didSet {
+            if fill != oldValue { (engine as? CompatibleEngine)?.update(fill: fill) }
+        }
+    }
     var issue: String?
     var subtitleIssue = false
     private(set) var failureReason: String?
@@ -27,16 +47,19 @@ import Observation
     private(set) var sleepDeadline: Date?
     var brightness = Double(UIScreen.main.brightness)
     private var originalBrightness: CGFloat?
+    private var viewingBrightness: Double?
     private var access: Access?
     private var generation = UUID()
     private var textGeneration = UUID()
     private var loading: Task<Void, Never>?
     private var importing: Task<Void, Never>?
     private var timer: Timer?
+    private var timerInterval: TimeInterval = 0
     private var lastSave = Date()
     private var lastTracks = Date.distantPast
     private var usedCompatibility = false
     private var requestedPlay = true
+    private var explicitlyPaused = false
     private var startPosition: Int?
     private var seeking: Int?
     private var seekID = UUID()
@@ -44,6 +67,12 @@ import Observation
     private var entered = Date()
     private var previousIdle = false
     private let audioRoute = AudioRoute()
+    private let remoteControl = RemoteControl()
+    private var rateBeforeBoost: Double?
+    private var playbackAllowed = true
+    private var cueRepeatArmed = false
+    private var cueRepeatSeeking = false
+    private var restartingNative = false
     private var interrupted = false
     private var resuming: Task<Void, Never>?
     private var reactivating: UUID?
@@ -76,6 +105,15 @@ import Observation
         return PlaybackRules.isLandscape(width: Double(size.width), height: Double(size.height))
     }
     var canRetry: Bool { lastOpen != nil }
+    var supportsAudioDelay: Bool { engine?.supportsAudioDelay == true }
+    var skipIntervalMs: Int { PlaybackRules.clampSkipInterval(prefs.skipInterval) * 1000 }
+    var mediaInfoSummary: String? {
+        guard let engine else { return nil }
+        let kind = engine is NativeEngine ? "原生引擎" : "兼容引擎"
+        let size = engine.videoSize
+        let shortEdge = Int(min(size.width, size.height).rounded())
+        return shortEdge > 0 ? "\(shortEdge)p · \(kind)" : kind
+    }
     var selectedTrackName: String? { tracks.first(where: { $0.id == selected })?.name }
     var sleepMenuLabel: String {
         switch sleepTimer {
@@ -92,6 +130,10 @@ import Observation
         if abs(brightness - current) > 0.001 { brightness = current }
     }
 
+    func setPlaybackAllowed(_ allowed: Bool) {
+        playbackAllowed = allowed
+    }
+
     func open(_ url: URL? = nil, restore: Entry? = nil, copy: Bool = false, forceVLC: Bool = false, fromStart: Bool = false) {
         if phase != .idle { close() }
         syncBrightness()
@@ -101,14 +143,15 @@ import Observation
         generation = UUID()
         let key = generation
         phase = .loading
-        requestedPlay = true
+        requestedPlay = playbackAllowed
+        explicitlyPaused = !playbackAllowed
         rate = prefs.rate
         loading = Task { [weak self] in
             do {
                 let opened = try await readOffMain {
                     if let url { return try LocalFiles.video(url, copy: copy) }
                     guard let ref = restore?.video else { throw Failure.permission }
-                    return try LocalFiles.video(ref.resolve(), copy: false)
+                    return try LocalFiles.video(ref: ref)
                 }
                 guard let self, self.generation == key, !Task.isCancelled else { return }
                 self.access = opened.access
@@ -117,12 +160,16 @@ import Observation
                 let priorName = record.video.name
                 record.video = opened.ref
                 if restore != nil && record.video.relative != nil { record.video.name = priorName }
-                if fromStart { record.position = 0; record.finished = false }
                 self.entry = record
                 self.source = record
-                self.position = PlaybackRules.resume(record.position, finished: record.finished)
+                if opened.refreshedBookmark { self.save(forceMetadata: true) }
+                self.setPosition(fromStart ? 0 : PlaybackRules.resume(record.position, finished: record.finished), immediate: true)
                 self.duration = record.duration
-                try await self.audioRoute.activate()
+                if self.playbackAllowed {
+                    try await self.audioRoute.activate()
+                } else {
+                    self.interrupted = true
+                }
                 guard self.generation == key, !Task.isCancelled else { return }
                 if !record.disabled { self.restoreSubtitle() }
                 if forceVLC { self.switchOrFail(.format); return }
@@ -144,9 +191,11 @@ import Observation
                 }
                 let sound = try? await asset.loadMediaSelectionGroup(for: .audible)
                 let text = try? await asset.loadMediaSelectionGroup(for: .legible)
+                let loadedChapters = await Self.loadNativeChapters(from: asset)
                 guard self.generation == key, !Task.isCancelled else { return }
                 self.silent = audio.isEmpty
-                let native = NativeEngine(asset: asset, audio: sound, text: text, videoSize: displaySize)
+                let native = NativeEngine(asset: asset, audio: sound, text: text,
+                                          videoSize: displaySize, chapters: loadedChapters)
                 native.wake = { [weak self] in self?.tick(jump: true) }
                 self.install(native)
             } catch {
@@ -160,32 +209,145 @@ import Observation
         guard let last = lastOpen else { return }
         if let entry {
             let current = source ?? entry
-            open(current.video.relative == nil ? last.url : nil, restore: current, forceVLC: last.forceVLC)
+            open(current.video.relative == nil ? last.url : nil, restore: current,
+                 forceVLC: last.forceVLC, fromStart: last.fromStart)
         } else {
             open(last.url, restore: source ?? last.restore, copy: last.copy, forceVLC: last.forceVLC, fromStart: last.fromStart)
         }
     }
 
+    nonisolated private static func loadNativeChapters(from asset: AVURLAsset) async -> [Chapter] {
+        guard let locales = try? await asset.load(.availableChapterLocales), !locales.isEmpty else { return [] }
+        var groups = (try? await asset.loadChapterMetadataGroups(bestMatchingPreferredLanguages: Locale.preferredLanguages)) ?? []
+        if groups.isEmpty {
+            groups = (try? await asset.loadChapterMetadataGroups(withTitleLocale: locales[0], containingItemsWithCommonKeys: [])) ?? []
+        }
+        guard groups.count > 1 else { return [] }
+        var result: [Chapter] = []
+        result.reserveCapacity(groups.count)
+        for (index, group) in groups.enumerated() {
+            if Task.isCancelled { return [] }
+            let startMs = group.timeRange.start.ms
+            let titleItem = AVMetadataItem.metadataItems(from: group.items, filteredByIdentifier: .commonIdentifierTitle).first
+            let loaded = (try? await titleItem?.load(.stringValue))?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let title = loaded.isEmpty ? String(localized: "第 \(index + 1) 章") : loaded
+            result.append(Chapter(id: index, title: title, startMs: startMs))
+        }
+        return result
+            .sorted { $0.startMs == $1.startMs ? $0.id < $1.id : $0.startMs < $1.startMs }
+            .enumerated()
+            .map { Chapter(id: $0.offset, title: $0.element.title, startMs: $0.element.startMs) }
+    }
+
+    private func scheduleTimer(interval: TimeInterval?) {
+        guard let interval else {
+            timer?.invalidate()
+            timer = nil
+            timerInterval = 0
+            return
+        }
+        if timer != nil && abs(timerInterval - interval) < 0.001 { return }
+        timer?.invalidate()
+        timerInterval = interval
+        let clock = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.tick() }
+        }
+        timer = clock
+        RunLoop.main.add(clock, forMode: .common)
+    }
+
+    private func activateRemoteControl() {
+        guard playbackAllowed, engine != nil, phase != .idle, phase != .failed else {
+            remoteControl.deactivate()
+            return
+        }
+        remoteControl.activate(
+            skipInterval: prefs.skipInterval,
+            onPlay: { [weak self] in
+                guard let self, self.playbackAllowed, self.canHandleRemoteCommand, !self.playing else { return }
+                self.toggle()
+            },
+            onPause: { [weak self] in
+                guard let self, self.canHandleRemoteCommand else { return }
+                self.pause()
+            },
+            onToggle: { [weak self] in
+                guard let self, self.playbackAllowed, self.canHandleRemoteCommand else { return }
+                self.toggle()
+            },
+            onSkip: { [weak self] deltaMs in
+                guard let self, self.playbackAllowed, self.canHandleRemoteCommand else { return }
+                self.seek(self.position + deltaMs)
+            }
+        )
+        updateRemoteState()
+    }
+
+    private var canHandleRemoteCommand: Bool {
+        playbackAllowed && engine != nil && (phase == .playing || phase == .paused || phase == .ended)
+    }
+
+    private func updateRemoteState() {
+        guard playbackAllowed else { return }
+        remoteControl.updateSkipInterval(prefs.skipInterval)
+        let activeRate = isSpeedBoosted ? boostedRate : rate
+        remoteControl.updatePlayback(playing: playing, rate: activeRate, positionMs: position, durationMs: duration)
+    }
+
+    private func setPosition(_ value: Int, immediate: Bool = false) {
+        let changed = position != value
+        if changed { position = value }
+        if immediate || (value / 1000) != (displayPosition / 1000) {
+            if displayPosition != value { displayPosition = value }
+        }
+        if changed || immediate { syncNavigationIndicators() }
+    }
+
+    private func syncNavigationIndicators() {
+        let prev = timeline?.previousCue(before: position, offset: offset) != nil
+        if hasPreviousCue != prev { hasPreviousCue = prev }
+        let next = timeline?.nextCue(after: position, offset: offset) != nil
+        if hasNextCue != next { hasNextCue = next }
+        let chapter = chapters.last(where: { $0.startMs <= position })?.id
+        if currentChapterID != chapter { currentChapterID = chapter }
+    }
+
     private func install(_ next: any PlaybackEngine) {
+        endSpeedBoost()
+        restartingNative = false
+        cueRepeatSeeking = false
         engine = next
+        chapters = next.chapters
+        audioDelayMs = 0
         entered = Date()
         startPosition = position
         phase = .loading
         next.speed = Float(rate)
         refreshBoundaries()
-        timer?.invalidate()
-        let clock = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.tick() }
+        if playbackAllowed {
+            scheduleTimer(interval: 1.0 / 30)
+            activateRemoteControl()
+        } else {
+            requestedPlay = false
+            scheduleTimer(interval: nil)
+            remoteControl.deactivate()
         }
-        timer = clock
-        RunLoop.main.add(clock, forMode: .common)
         if next is CompatibleEngine {
-            if requestedPlay { next.play() }
-            else { phase = .paused }
+            if requestedPlay && playbackAllowed { next.play() }
+            else {
+                phase = .paused
+                scheduleTimer(interval: playbackAllowed ? 1.0 / 4 : nil)
+            }
         }
     }
 
     private func switchOrFail(_ failure: Failure) {
+        resuming?.cancel()
+        reactivating = nil
+        endSpeedBoost()
+        restartingNative = false
+        cueRepeatSeeking = false
         if PlaybackRules.canSwitch(failure, used: usedCompatibility), let access {
             usedCompatibility = true
             engine?.stop()
@@ -193,9 +355,14 @@ import Observation
             seekID = UUID()
             install(CompatibleEngine(url: access.url))
         } else {
-            timer?.invalidate()
+            cancelCueRepeat()
+            scheduleTimer(interval: nil)
+            remoteControl.deactivate()
             engine?.stop()
             engine = nil
+            chapters = []
+            currentChapterID = nil
+            audioDelayMs = 0
             audioRoute.deactivate()
             UIApplication.shared.isIdleTimerDisabled = previousIdle
             phase = .failed
@@ -205,38 +372,84 @@ import Observation
         }
     }
 
+    private func finishPlayback() {
+        if phase != .ended {
+            phase = .ended
+            requestedPlay = false
+            seeking = nil
+            cueRepeatSeeking = false
+            restartingNative = false
+            setPosition(duration, immediate: true)
+            active = []
+            if sleepTimer == .endOfVideo {
+                sleepTimer = .off
+                sleepDeadline = nil
+            }
+            UIApplication.shared.isIdleTimerDisabled = previousIdle
+            scheduleTimer(interval: nil)
+            save()
+            updateRemoteState()
+        }
+    }
+
     private func tick(jump: Bool = false) {
         guard let engine else { return }
         if let failure = engine.failure { switchOrFail(failure); return }
-        (engine as? CompatibleEngine)?.update(fill: fill)
-        if engine.ended {
-            if phase != .ended {
-                phase = .ended
-                requestedPlay = false
-                seeking = nil
-                position = duration
-                active = []
-                if sleepTimer == .endOfVideo {
-                    sleepTimer = .off
-                    sleepDeadline = nil
-                }
-                UIApplication.shared.isIdleTimerDisabled = previousIdle
-                save()
-            }
+        if !playbackAllowed {
+            if engine.playing { engine.pause() }
+            requestedPlay = false
             return
         }
-        if engine.length > 0 && duration != engine.length { duration = engine.length }
+        (engine as? CompatibleEngine)?.update(fill: fill)
+        // Until an explicit resume completes, the paused engine does not reflect user intent.
+        if reactivating != nil && interrupted && !engine.playing { return }
         let now = Date()
         if let deadline = sleepDeadline, now >= deadline {
             sleepTimer = .off
             sleepDeadline = nil
+            cancelCueRepeat()
             pause()
             return
         }
+        // A failed restart must not trigger another loop at the same endpoint.
+        if seeking != nil, engine is NativeEngine, now.timeIntervalSince(seekDate) > 3 {
+            seeking = nil
+            if cueRepeatRange != nil && !cueRepeatArmed { cancelCueRepeat() }
+            if restartingNative {
+                pause()
+                finishPlayback()
+                return
+            }
+        }
+        if engine.ended {
+            // Rate and time-control KVO may follow an already consumed end event.
+            guard phase != .ended, !restartingNative else { return }
+            endSpeedBoost()
+            if sleepTimer == .endOfVideo || explicitlyPaused || interrupted {
+                cancelCueRepeat()
+                finishPlayback()
+                return
+            }
+            if let range = cueRepeatRange, cueRepeatArmed, seeking == nil {
+                triggerCueRepeat(range, fromEnded: true)
+                return
+            }
+            if looping {
+                restart()
+                return
+            }
+            if cueRepeatRange != nil && !cueRepeatArmed {
+                cancelCueRepeat()
+            }
+            finishPlayback()
+            return
+        }
+        if engine.length > 0 && duration != engine.length { duration = engine.length }
         if let resume = startPosition {
             if !requestedPlay, engine is CompatibleEngine {
                 if engine.playing { engine.pause() }
                 phase = .paused
+                scheduleTimer(interval: 1.0 / 4)
                 return
             }
             if !engine.ready {
@@ -244,18 +457,29 @@ import Observation
                 return
             }
             startPosition = nil
+            let repeatRange = cueRepeatSeeking ? cueRepeatRange : nil
+            cueRepeatSeeking = false
             engine.speed = Float(rate)
             // Re-apply legible track suppression once AVPlayerItem is ready.
             refreshBoundaries()
-            if resume > 0 { seek(resume) }
-            if requestedPlay { if !engine.playing { engine.play() } } else { engine.pause() }
+            if resume > 0 || repeatRange != nil {
+                seekInternal(resume, userInitiated: false, cueRepeat: repeatRange)
+            }
+            if requestedPlay && playbackAllowed { if !engine.playing { engine.play() } } else { engine.pause() }
         }
         if now.timeIntervalSince(lastTracks) > 1 {
             lastTracks = now
             let current = engine.tracks
             if current != tracks { tracks = current }
             if selected != engine.selected { selected = engine.selected }
-            if engine is CompatibleEngine && now.timeIntervalSince(entered) > 3 { silent = current.isEmpty }
+            if engine is CompatibleEngine {
+                if now.timeIntervalSince(entered) > 3 { silent = current.isEmpty }
+                let currentChapters = engine.chapters
+                if currentChapters != chapters {
+                    chapters = currentChapters
+                    syncNavigationIndicators()
+                }
+            }
         }
         let before = phase
         let running = engine.playing
@@ -264,72 +488,170 @@ import Observation
             let attempt = UUID()
             reactivating = attempt
             resuming?.cancel()
-            resuming = Task { [weak self] in
+            resuming = Task { [weak self, weak engine] in
                 defer { if self?.reactivating == attempt { self?.reactivating = nil } }
-                guard let self, !Task.isCancelled else { return }
+                guard let self, let engine, !Task.isCancelled else { return }
                 do {
                     try await self.audioRoute.activate()
-                    guard self.generation == key, self.reactivating == attempt, !Task.isCancelled else { return }
+                    guard self.generation == key, self.engine === engine,
+                          self.reactivating == attempt, !Task.isCancelled else { return }
                     self.interrupted = false
+                    if !self.playbackAllowed {
+                        self.pause()
+                    }
                 } catch {
-                    guard self.generation == key, self.reactivating == attempt, !Task.isCancelled else { return }
+                    guard self.generation == key, self.engine === engine,
+                          self.reactivating == attempt, !Task.isCancelled else { return }
                     self.pause()
                     self.subtitleIssue = false
                     self.issue = Failure.audioSession.localizedDescription
                 }
             }
         }
-        if engine is NativeEngine && seeking == nil {
+        if engine is NativeEngine && seeking == nil && !restartingNative && reactivating == nil {
             requestedPlay = running
-            if running && abs(Double(engine.speed) - rate) > 0.001 { rate = Double(engine.speed) }
+            if running && !isSpeedBoosted && abs(Double(engine.speed) - rate) > 0.001 { rate = Double(engine.speed) }
         }
-        if !requestedPlay && running && engine is CompatibleEngine { engine.pause() }
-        let state: Phase = running ? .playing : .paused
+        if !requestedPlay && running && engine is CompatibleEngine {
+            engine.pause()
+            return
+        }
+        if running && requestedPlay { explicitlyPaused = false }
+        let state: Phase = restartingNative ? .loading : (running ? .playing : .paused)
         if state != before {
             phase = state
             UIApplication.shared.isIdleTimerDisabled = running || previousIdle
+            let nativeBuffering = (engine as? NativeEngine)?.player.timeControlStatus == .waitingToPlayAtSpecifiedRate
+            if !running && !nativeBuffering { endSpeedBoost() }
         }
-        // CompatibleEngine times out against active playback only. Its cached
-        // time can predate an entire series of seeks while paused.
-        if seeking != nil, engine is NativeEngine, now.timeIntervalSince(seekDate) > 3 { seeking = nil }
         let actual = seeking ?? engine.milliseconds
-        if actual != position { position = actual }
+        setPosition(actual, immediate: phase != .playing || seeking != nil)
+        if let range = cueRepeatRange, cueRepeatArmed, seeking == nil, !restartingNative {
+            let activeRate = isSpeedBoosted ? boostedRate : rate
+            if PlaybackRules.isOutsideCueRepeatWindow(range: range, position: actual, rate: activeRate) {
+                cancelCueRepeat()
+            } else if PlaybackRules.shouldTriggerCueRepeat(range: range, position: actual,
+                                                           playing: running, seeking: false, ended: false) {
+                triggerCueRepeat(range, fromEnded: false)
+                return
+            }
+        }
         refreshCaptions()
+        let needsFastClock = running || phase == .loading || startPosition != nil || restartingNative
+            || (seeking != nil && engine is NativeEngine)
+        scheduleTimer(interval: needsFastClock ? 1.0 / 30 : 1.0 / 4)
+        updateRemoteState()
         if jump || (before == .playing && !running) || (running && now.timeIntervalSince(lastSave) >= 5) { save() }
+    }
+
+    private func restartNativeEngine(_ native: NativeEngine, to target: Int = 0,
+                                     forCueRepeat repeatRange: ClosedRange<Int>? = nil) {
+        guard playbackAllowed else { return }
+        if restartingNative && seeking == target { return }
+        restartingNative = true
+        requestedPlay = true
+        entered = Date()
+        phase = .loading
+        scheduleTimer(interval: 1.0 / 30)
+        native.pause()
+        refreshCaptions()
+        let key = generation
+        seekInternal(target, userInitiated: false, cueRepeat: repeatRange) { [weak self, weak native] finished in
+            guard let self, let native, self.engine === native, self.generation == key else { return }
+            self.restartingNative = false
+            guard finished else {
+                self.finishPlayback()
+                return
+            }
+            guard self.playbackAllowed, self.requestedPlay else {
+                self.phase = .paused
+                self.scheduleTimer(interval: self.playbackAllowed ? 1.0 / 4 : nil)
+                self.updateRemoteState()
+                return
+            }
+            if repeatRange != nil && self.cueRepeatRange == nil {
+                self.requestedPlay = false
+                self.phase = .paused
+                self.scheduleTimer(interval: 1.0 / 4)
+                self.updateRemoteState()
+                return
+            }
+            native.speed = Float(self.rate)
+            native.play()
+            self.updateRemoteState()
+        }
     }
 
     func toggle() {
         guard let engine else { return }
         if engine.playing { pause(); return }
+        guard playbackAllowed else { return }
+        explicitlyPaused = false
+        let fromEnd = phase == .ended || engine.ended
         requestedPlay = true
         entered = Date()
-        if phase == .ended {
-            position = 0
-            phase = .loading
-            refreshCaptions()
-            if engine is NativeEngine { seek(0) }
-            else { startPosition = 0 }
-        }
+        scheduleTimer(interval: 1.0 / 30)
         if interrupted {
             resuming?.cancel()
-            reactivating = nil
+            let attempt = UUID()
+            reactivating = attempt
+            if fromEnd {
+                setPosition(0, immediate: true)
+                phase = .loading
+                refreshCaptions()
+                if !(engine is NativeEngine) { startPosition = 0 }
+            }
             let key = generation
-            resuming = Task { [weak self] in
-                guard let self, !Task.isCancelled else { return }
+            resuming = Task { [weak self, weak engine] in
+                defer { if self?.reactivating == attempt { self?.reactivating = nil } }
+                guard let self, let engine, !Task.isCancelled else { return }
                 do {
                     try await self.audioRoute.activate()
-                    guard self.generation == key, !Task.isCancelled else { return }
+                    guard self.generation == key, self.engine === engine, !Task.isCancelled else { return }
                     self.interrupted = false
-                    engine.speed = Float(self.rate)
-                    engine.play()
+                    guard self.playbackAllowed, self.requestedPlay else {
+                        if self.phase == .loading && self.startPosition == nil {
+                            self.phase = engine.ended ? .ended : .paused
+                        }
+                        self.scheduleTimer(interval: self.playbackAllowed && self.phase == .paused ? 1.0 / 4 : nil)
+                        return
+                    }
+                    if fromEnd, let native = engine as? NativeEngine {
+                        self.restartNativeEngine(native)
+                    } else {
+                        engine.speed = Float(self.rate)
+                        engine.play()
+                        self.updateRemoteState()
+                    }
                 } catch {
-                    guard self.generation == key, !Task.isCancelled else { return }
+                    guard self.generation == key, self.engine === engine, !Task.isCancelled else { return }
+                    self.requestedPlay = false
+                    self.startPosition = nil
+                    if self.phase == .loading {
+                        self.phase = engine.ended ? .ended : .paused
+                    }
+                    self.scheduleTimer(interval: self.playbackAllowed && self.phase == .paused ? 1.0 / 4 : nil)
+                    self.subtitleIssue = false
                     self.issue = Failure.audioSession.localizedDescription
+                    self.updateRemoteState()
                 }
+            }
+        } else if fromEnd {
+            if let native = engine as? NativeEngine {
+                restartNativeEngine(native)
+            } else {
+                setPosition(0, immediate: true)
+                startPosition = 0
+                phase = .loading
+                refreshCaptions()
+                engine.speed = Float(rate)
+                engine.play()
+                updateRemoteState()
             }
         } else {
             engine.speed = Float(rate)
             engine.play()
+            updateRemoteState()
         }
     }
 
@@ -339,31 +661,164 @@ import Observation
     }
 
     func pause() {
+        explicitlyPaused = true
+        endSpeedBoost()
         resuming?.cancel()
         reactivating = nil
+        restartingNative = false
         requestedPlay = false
         engine?.pause()
         if phase == .playing { phase = .paused }
+        if displayPosition != position { displayPosition = position }
         UIApplication.shared.isIdleTimerDisabled = previousIdle
+        if phase == .paused { scheduleTimer(interval: playbackAllowed ? 1.0 / 4 : nil) }
         save()
+        updateRemoteState()
+    }
+
+    func suspendForBackground() {
+        guard playbackAllowed else { return }
+        playbackAllowed = false
+        suspendBrightnessForBackground()
+        remoteControl.deactivate()
+        pause()
+        scheduleTimer(interval: nil)
+    }
+
+    func resumeFromForeground(restoreBrightness: Bool = true) {
+        guard !playbackAllowed else { return }
+        playbackAllowed = true
+        if restoreBrightness {
+            resumeBrightnessFromBackground()
+        } else {
+            originalBrightness = nil
+            viewingBrightness = nil
+            syncBrightness()
+        }
+        guard let engine, phase != .idle, phase != .failed else { return }
+        activateRemoteControl()
+        if phase == .loading || startPosition != nil || (seeking != nil && engine is NativeEngine) {
+            scheduleTimer(interval: 1.0 / 30)
+        } else if phase == .paused {
+            scheduleTimer(interval: 1.0 / 4)
+        }
     }
 
     func setSpeed(_ speed: Double) {
+        rateBeforeBoost = nil
+        isSpeedBoosted = false
         rate = speed
         engine?.speed = Float(speed)
+        updateRemoteState()
+    }
+
+    func beginSpeedBoost() {
+        guard let engine, playing, !isSpeedBoosted else { return }
+        let target = PlaybackRules.clampLongPressSpeed(prefs.longPressSpeed)
+        guard let boosted = PlaybackRules.boostedSpeed(current: rate, target: target) else { return }
+        rateBeforeBoost = rate
+        boostedRate = boosted
+        isSpeedBoosted = true
+        engine.speed = Float(boosted)
+        updateRemoteState()
+    }
+
+    func endSpeedBoost() {
+        guard let prior = rateBeforeBoost else { return }
+        rateBeforeBoost = nil
+        isSpeedBoosted = false
+        rate = prior
+        engine?.speed = Float(prior)
+        updateRemoteState()
+    }
+
+    func setAudioDelay(_ ms: Int) {
+        let clamped = min(5000, max(-5000, ms))
+        audioDelayMs = clamped
+        engine?.audioDelayMs = clamped
     }
 
     func select(_ id: Int) { engine?.select(id); selected = id }
 
     func setSleepTimer(_ timer: SleepTimer) {
+        if timer == .endOfVideo { cancelCueRepeat() }
         sleepTimer = timer
         sleepDeadline = timer.rawValue > 0 ? Date().addingTimeInterval(TimeInterval(timer.rawValue * 60)) : nil
     }
 
+    func toggleCueRepeat() {
+        if cueRepeatRange != nil {
+            cancelCueRepeat()
+            return
+        }
+        guard let range = currentRepeatRange else { return }
+        cueRepeatRange = range
+        cueRepeatArmed = true
+    }
+
+    private func cancelCueRepeat() {
+        cueRepeatRange = nil
+        cueRepeatArmed = false
+        cueRepeatSeeking = false
+    }
+
+    private func triggerCueRepeat(_ range: ClosedRange<Int>, fromEnded: Bool) {
+        guard let engine, playbackAllowed else { return }
+        cueRepeatArmed = false
+        let target = range.lowerBound
+        if fromEnded {
+            if let native = engine as? NativeEngine {
+                restartNativeEngine(native, to: target, forCueRepeat: range)
+                return
+            }
+            if engine is CompatibleEngine {
+                guard duration == 0 || target < duration else {
+                    cancelCueRepeat()
+                    return
+                }
+                startPosition = target
+                cueRepeatSeeking = true
+                requestedPlay = true
+                setPosition(target, immediate: true)
+                seeking = nil
+                seekID = UUID()
+                phase = .loading
+                entered = Date()
+                scheduleTimer(interval: 1.0 / 30)
+                refreshCaptions()
+                engine.play()
+                updateRemoteState()
+                return
+            }
+        }
+        seekInternal(target, userInitiated: false, cueRepeat: range)
+    }
+
     func restart() {
-        guard engine != nil else { return }
-        if phase == .ended {
-            toggle()
+        guard let engine, playbackAllowed else { return }
+        endSpeedBoost()
+        cancelCueRepeat()
+        if phase == .ended || engine.ended {
+            if interrupted {
+                toggle()
+                return
+            }
+            if let native = engine as? NativeEngine {
+                restartNativeEngine(native)
+            } else {
+                setPosition(0, immediate: true)
+                seeking = nil
+                seekID = UUID()
+                requestedPlay = true
+                entered = Date()
+                startPosition = 0
+                phase = .loading
+                scheduleTimer(interval: 1.0 / 30)
+                refreshCaptions()
+                engine.speed = Float(rate)
+                engine.play()
+                updateRemoteState()
+            }
         } else {
             seek(0)
             if !playing { toggle() }
@@ -371,45 +826,79 @@ import Observation
     }
 
     func seek(_ value: Int) {
+        seekInternal(value, userInitiated: true)
+    }
+
+    private func seekInternal(_ value: Int, userInitiated: Bool,
+                              cueRepeat: ClosedRange<Int>? = nil,
+                              completion: ((Bool) -> Void)? = nil) {
         guard let engine else { return }
+        if userInitiated {
+            cancelCueRepeat()
+            restartingNative = false
+        }
         let target = PlaybackRules.seek(value, duration: duration)
-        if phase == .ended, engine is CompatibleEngine {
-            guard duration == 0 || target < duration else { return }
+        if (phase == .ended || engine.ended), engine is CompatibleEngine {
+            guard duration == 0 || target < duration else {
+                completion?(false)
+                return
+            }
             startPosition = target
-            requestedPlay = true
-            position = target
+            cueRepeatSeeking = cueRepeat != nil
+            requestedPlay = playbackAllowed
+            setPosition(target, immediate: true)
             seeking = nil
             seekID = UUID()
             phase = .loading
             entered = Date()
+            scheduleTimer(interval: playbackAllowed ? 1.0 / 30 : nil)
             refreshCaptions()
-            engine.play()
+            if playbackAllowed { engine.play() }
+            updateRemoteState()
+            completion?(true)
             return
         }
         if startPosition != nil {
-            guard duration == 0 || target < duration else { return }
+            guard duration == 0 || target < duration else {
+                completion?(false)
+                return
+            }
             startPosition = target
-            position = target
+            setPosition(target, immediate: true)
             seeking = nil
             seekID = UUID()
             refreshCaptions()
+            updateRemoteState()
+            completion?(true)
             return
         }
-        if phase == .ended { phase = .paused }
-        position = target
+        if phase == .ended && !restartingNative { phase = .paused }
+        setPosition(target, immediate: true)
         seeking = target
         let request = UUID()
         seekID = request
         seekDate = Date()
+        if engine is NativeEngine && playbackAllowed { scheduleTimer(interval: 1.0 / 30) }
         refreshCaptions()
+        updateRemoteState()
         engine.seek(target) { [weak self, weak engine] finished in
             guard let self, let engine, self.engine === engine, self.seeking == target, self.seekID == request else { return }
             self.seeking = nil
-            self.position = engine.milliseconds
+            let actual = engine.milliseconds
+            self.setPosition(actual, immediate: true)
+            if let range = cueRepeat, self.cueRepeatRange == range {
+                if PlaybackRules.canArmCueRepeat(range: range, actualPosition: actual, seekSucceeded: finished) {
+                    self.cueRepeatArmed = true
+                } else {
+                    self.cancelCueRepeat()
+                }
+            }
             self.refreshCaptions()
-            if finished { self.save() }
+            self.updateRemoteState()
+            if finished && cueRepeat == nil { self.save() }
+            completion?(finished)
         }
-        if !requestedPlay && seeking != nil && engine is CompatibleEngine { save() }
+        if !requestedPlay && seeking != nil && engine is CompatibleEngine && cueRepeat == nil { save() }
     }
 
     func changeBrightness(_ new: Double) {
@@ -419,32 +908,68 @@ import Observation
         screen.brightness = CGFloat(brightness)
     }
 
-    private func save() {
-        guard var record = entry, engine != nil, startPosition == nil else { return }
-        record.position = position
-        record.duration = duration
-        record.updated = Date()
-        record.finished = phase == .ended
-        // Progress has its own observable clock. Saving it must not replace
-        // the metadata that drives the open title and action menus.
-        source = record
-        lastSave = record.updated
-        if prefs.history { library.save(record) }
+    func suspendBrightnessForBackground() {
+        guard viewingBrightness == nil, let originalBrightness else { return }
+        viewingBrightness = brightness
+        currentScreen.brightness = originalBrightness
+    }
+
+    func resumeBrightnessFromBackground() {
+        guard phase != .idle else {
+            viewingBrightness = nil
+            syncBrightness()
+            return
+        }
+        if let viewing = viewingBrightness {
+            viewingBrightness = nil
+            let screen = currentScreen
+            originalBrightness = screen.brightness
+            brightness = min(1, max(0, viewing))
+            screen.brightness = CGFloat(brightness)
+        } else {
+            syncBrightness()
+        }
+    }
+
+    private func save(forceMetadata: Bool = false) {
+        guard var record = entry else { return }
+        if engine != nil && startPosition == nil {
+            record.position = position
+            record.duration = duration
+            record.finished = phase == .ended
+            record.updated = Date()
+            // Progress has its own observable clock. Saving it must not replace
+            // the metadata that drives the open title and action menus.
+            source = record
+            lastSave = record.updated
+            if prefs.history { library.save(record) }
+        } else if forceMetadata {
+            source = record
+            if prefs.history && library.entries.contains(where: { $0.id == record.id }) {
+                library.save(record)
+            }
+        }
     }
 
     func close() {
+        endSpeedBoost()
+        cancelCueRepeat()
+        restartingNative = false
         generation = UUID()
         textGeneration = UUID()
         loading?.cancel()
         importing?.cancel()
-        timer?.invalidate()
-        timer = nil
+        scheduleTimer(interval: nil)
         save()
+        remoteControl.deactivate()
         engine?.stop()
         engine = nil
         access = nil
-        if let originalBrightness { currentScreen.brightness = originalBrightness }
+        if viewingBrightness == nil, let originalBrightness {
+            currentScreen.brightness = originalBrightness
+        }
         originalBrightness = nil
+        viewingBrightness = nil
         brightness = Double(currentScreen.brightness)
         UIApplication.shared.isIdleTimerDisabled = previousIdle
         resuming?.cancel()
@@ -468,12 +993,18 @@ import Observation
         startPosition = nil
         sleepTimer = .off
         sleepDeadline = nil
+        looping = false
+        chapters = []
+        currentChapterID = nil
+        hasPreviousCue = false
+        hasNextCue = false
+        audioDelayMs = 0
         lastOpen = nil
         tracks = []
         selected = -1
         fill = false
         lastTracks = .distantPast
-        position = 0
+        setPosition(0, immediate: true)
         duration = 0
     }
 
@@ -494,7 +1025,14 @@ import Observation
             do {
                 var file = ref
                 if let folder {
-                    guard let match = try await readOffMain({ try LocalFiles.auto(folder, video: name) }) else { return }
+                    let autoResult = try await readOffMain { try LocalFiles.autoMatch(folder, video: name) }
+                    guard let self, self.textGeneration == key, !Task.isCancelled else { return }
+                    if let refreshed = autoResult.refreshedFolder,
+                       self.prefs.folder?.key == folder.key,
+                       self.prefs.folder?.bookmark == folder.bookmark {
+                        self.prefs.folder = refreshed
+                    }
+                    guard let match = autoResult.match else { return }
                     file = match
                 }
                 guard let self, self.textGeneration == key, !Task.isCancelled else { return }
@@ -522,6 +1060,7 @@ import Observation
     }
 
     func accept(_ data: ImportedText, _ choice: DecodedSubtitle) {
+        cancelCueRepeat()
         entry?.subtitle = data.ref
         entry?.charset = choice.charset
         if prefs.history && entry != nil { library.rememberCharset(choice.charset, for: data.ref.key) }
@@ -530,7 +1069,7 @@ import Observation
         captionEvent = UUID()
         pending = nil
         refreshBoundaries()
-        save()
+        save(forceMetadata: true)
     }
 
     func toggleSubtitle() {
@@ -539,8 +1078,9 @@ import Observation
         importing?.cancel()
         reading = false
         entry?.disabled.toggle()
+        if !enabled { cancelCueRepeat() }
         refreshBoundaries()
-        save()
+        save(forceMetadata: true)
     }
 
     func jumpToFirstCaption() {
@@ -549,22 +1089,38 @@ import Observation
         seek(firstTime)
     }
 
+    func jumpToPreviousCaption() {
+        guard let cue = timeline?.previousCue(before: position, offset: offset) else { return }
+        jump(to: cue)
+    }
+
+    func jumpToNextCaption() {
+        guard let cue = timeline?.nextCue(after: position, offset: offset) else { return }
+        jump(to: cue)
+    }
+
+    func jumpToChapter(_ chapter: Chapter) {
+        seek(chapter.startMs)
+    }
+
     func jump(to cue: Cue) {
         guard timeline != nil else { return }
         if !enabled { toggleSubtitle() }
         seek(max(0, cue.start + offset))
     }
 
-    func setOrder(_ value: LineOrder) { entry?.order = value; save() }
+    func setOrder(_ value: LineOrder) { entry?.order = value; save(forceMetadata: true) }
     func setOffset(_ value: Int) {
+        cancelCueRepeat()
         entry?.offset = min(86400000, max(-86400000, value))
         refreshBoundaries()
-        save()
+        save(forceMetadata: true)
     }
 
     private func refreshBoundaries() {
         let times = enabled ? (timeline?.boundaries.map { $0 + offset } ?? []) : []
         (engine as? NativeEngine)?.observe(times, captions: enabled)
+        syncNavigationIndicators()
         refreshCaptions()
     }
 

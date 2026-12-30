@@ -208,10 +208,14 @@ struct Home: View {
                     settings = false
                     copies = false
                     picker = nil
+                    ScreenOrientation.allowPlayerOrientations()
                 } else {
-                    ScreenOrientation.resetIfLocked()
+                    ScreenOrientation.lockPortrait()
                     session.close()
                 }
+            }
+            .onAppear {
+                if !showing { ScreenOrientation.lockPortrait() }
             }
             .alert("记录保存失败", isPresented: Binding(get: { session.library.failed }, set: { session.library.failed = $0 })) {
                 Button("了解", role: .cancel) { session.library.failed = false }

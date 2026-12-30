@@ -263,6 +263,113 @@ struct Regression {
         try check(PlaybackRules.firstCaptionTime(cues: [], offset: 1000) == 0)
         try check(Set(SleepTimer.allCases.map(\.id)).count == SleepTimer.allCases.count)
         try check(SleepTimer.allCases.allSatisfy { !$0.label.isEmpty })
+        // Skip intervals, long-press boost, horizontal pan seek, 3x clock interpolation.
+        try check(PlaybackRules.clampSkipInterval(5) == 5)
+        try check(PlaybackRules.clampSkipInterval(10) == 10)
+        try check(PlaybackRules.clampSkipInterval(15) == 15)
+        try check(PlaybackRules.clampSkipInterval(30) == 30)
+        try check(PlaybackRules.clampSkipInterval(0) == 10)
+        try check(PlaybackRules.clampSkipInterval(45) == 10)
+        try check(PlaybackRules.clampLongPressSpeed(2.0) == 2.0)
+        try check(PlaybackRules.clampLongPressSpeed(2.5) == 2.5)
+        try check(PlaybackRules.clampLongPressSpeed(3.0) == 3.0)
+        try check(PlaybackRules.clampLongPressSpeed(1.5) == 2.0)
+        try check(PlaybackRules.boostedSpeed(current: 1.0, target: 2.0) == 2.0)
+        try check(PlaybackRules.boostedSpeed(current: 1.5, target: 2.0) == 2.0)
+        try check(PlaybackRules.boostedSpeed(current: 2.0, target: 2.0) == nil)
+        try check(PlaybackRules.boostedSpeed(current: 2.0, target: 1.5) == nil)
+        try check(PlaybackRules.boostedSpeed(current: 2.0, target: 3.0) == 3.0)
+        try check(PlaybackRules.horizontalSeekDelta(translationX: 100, width: 0, duration: 60_000) == 0)
+        try check(PlaybackRules.horizontalSeekDelta(translationX: 100, width: 400, duration: 0) == 0)
+        try check(PlaybackRules.horizontalSeekDelta(translationX: 400, width: 400, duration: 10_000) == 10_000)
+        try check(PlaybackRules.horizontalSeekDelta(translationX: 400, width: 400, duration: 35_000) == 15_000)
+        try check(PlaybackRules.horizontalSeekDelta(translationX: 200, width: 400, duration: 120_000) == 15_000)
+        try check(PlaybackRules.horizontalSeekDelta(translationX: -400, width: 400, duration: 7_200_000) == -120_000)
+        var fastClock = SampledMediaPosition()
+        fastClock.update(media: 10_000, host: 1_000, running: true, rate: 3.0)
+        fastClock.update(media: 10_000, host: 1_100, running: true, rate: 3.0)
+        try check(fastClock.position == 10_300)
+        // Previous / next caption navigation (with offsets, consecutive stepping, boundaries, empty).
+        let nav = Timeline([
+            Cue(start: 0, end: 2000, text: "First"),
+            Cue(start: 5000, end: 7000, text: "Second"),
+            Cue(start: 10000, end: 12000, text: "Third")
+        ])
+        let empty = Timeline([])
+        try check(empty.previousCue(before: 5000, offset: 0) == nil)
+        try check(empty.nextCue(after: 5000, offset: 0) == nil)
+        try check(nav.previousCue(before: 11500, offset: 0)?.text == "Third")
+        try check(nav.previousCue(before: 10000, offset: 0)?.text == "Second")
+        try check(nav.previousCue(before: 5000, offset: 0)?.text == "First")
+        try check(nav.previousCue(before: 200, offset: 0)?.text == "First")
+        try check(nav.nextCue(after: 0, offset: 0)?.text == "Second")
+        try check(nav.nextCue(after: 5000, offset: 0)?.text == "Third")
+        try check(nav.nextCue(after: 10000, offset: 0) == nil)
+        try check(nav.previousCue(before: 11500, offset: 1000)?.text == "Second")
+        try check(nav.nextCue(after: 5500, offset: 1000)?.text == "Second")
+        try check(nav.previousCue(before: 2500, offset: -3000)?.text == "Second")
+        try check(nav.nextCue(after: 2000, offset: -3000)?.text == "Third")
+        let rapid = Timeline([
+            Cue(start: 0, end: 250, text: "A"),
+            Cue(start: 300, end: 700, text: "B"),
+            Cue(start: 300, end: 730, text: "C"),
+            Cue(start: 740, end: 850, text: "D")
+        ])
+        // Step by distinct start times. A short cue in a gap must not be skipped.
+        try check(rapid.previousCue(before: 740, offset: 0)?.start == 300)
+        try check(rapid.previousCue(before: 730, offset: 0)?.start == 300)
+        try check(rapid.previousCue(before: 300, offset: 0)?.start == 0)
+        try check(rapid.nextCue(after: 720, offset: 0)?.start == 740)
+        try check(rapid.nextCue(after: 300, offset: 0)?.start == 740)
+        try check(rapid.previousCue(before: 440, offset: -300)?.start == 300)
+        try check(rapid.previousCue(before: 0, offset: -850) == nil)
+        try check(rapid.nextCue(after: 0, offset: -730)?.start == 740)
+        let group = [Cue(start: 100, end: 900, text: "A"), Cue(start: 400, end: 1300, text: "B")]
+        try check(PlaybackRules.cueRepeatRange(cues: [], offset: 0, duration: 2000) == nil)
+        try check(PlaybackRules.cueRepeatRange(cues: group, offset: -250, duration: 2000) == 0...1050)
+        try check(PlaybackRules.cueRepeatRange(cues: group, offset: 300, duration: 1500) == 400...1500)
+        try check(PlaybackRules.cueRepeatRange(cues: group, offset: 100, duration: 0) == 200...1400)
+        try check(PlaybackRules.cueRepeatRange(cues: group, offset: 1400, duration: 1500) == nil)
+        try check(PlaybackRules.cueRepeatRange(cues: group, offset: -1001, duration: 2000) == nil)
+        try check(PlaybackRules.cueRepeatRange(cues: group, offset: -1000, duration: 2000) == 0...300)
+        let repeatWindow = 400...1500
+        func repeats(_ time: Int, playing: Bool = true, seeking: Bool = false, ended: Bool = false) -> Bool {
+            PlaybackRules.shouldTriggerCueRepeat(range: repeatWindow, position: time, playing: playing,
+                                                  seeking: seeking, ended: ended)
+        }
+        try check(!repeats(1499))
+        try check(repeats(1500))
+        try check(!repeats(1501, playing: false))
+        try check(!repeats(1510, seeking: true))
+        try check(!repeats(1500, seeking: true, ended: true))
+        try check(PlaybackRules.canArmCueRepeat(range: repeatWindow, actualPosition: 400, seekSucceeded: true))
+        try check(!PlaybackRules.canArmCueRepeat(range: repeatWindow, actualPosition: 1500, seekSucceeded: true))
+        try check(!PlaybackRules.canArmCueRepeat(range: repeatWindow, actualPosition: 400, seekSucceeded: false))
+        try check(!PlaybackRules.canArmCueRepeat(range: repeatWindow, actualPosition: 0, seekSucceeded: true))
+        try check(PlaybackRules.isOutsideCueRepeatWindow(range: repeatWindow, position: 99))
+        try check(!PlaybackRules.isOutsideCueRepeatWindow(range: repeatWindow, position: 100))
+        try check(!PlaybackRules.isOutsideCueRepeatWindow(range: repeatWindow, position: 2100))
+        try check(PlaybackRules.isOutsideCueRepeatWindow(range: repeatWindow, position: 2101))
+        try check(!PlaybackRules.isOutsideCueRepeatWindow(range: repeatWindow, position: 2700, rate: 2.0))
+        try check(PlaybackRules.isOutsideCueRepeatWindow(range: repeatWindow, position: 2701, rate: 2.0))
+        try check(!PlaybackRules.isOutsideCueRepeatWindow(range: repeatWindow, position: 3300, rate: 3.0))
+        try check(PlaybackRules.isOutsideCueRepeatWindow(range: repeatWindow, position: 3301, rate: 3.0))
+        try check(!PlaybackRules.shouldSyncCompatibleRate(running: false, desired: 1, applied: 3, actual: 3))
+        try check(PlaybackRules.shouldSyncCompatibleRate(running: true, desired: 1, applied: 3, actual: 3))
+        try check(PlaybackRules.shouldSyncCompatibleRate(running: true, desired: 1, applied: 1, actual: 3))
+        try check(!PlaybackRules.shouldSyncCompatibleRate(running: true, desired: 1, applied: 1, actual: 1))
+        try check(CaptionLayout.effectiveLandscapeControls(70, bottomSafeInset: 21, includesSafeArea: true) == 49)
+        try check(CaptionLayout.effectiveLandscapeControls(66, bottomSafeInset: 21, includesSafeArea: false) == 66)
+        try check(CaptionLayout.effectiveLandscapeControls(0, bottomSafeInset: 21, includesSafeArea: true) == 0)
+        // Landscape fullscreen caption lowest position: controls=0 sits clearly lower than controls=66.
+        let wideSafe = CGRect(x: 12, y: 0, width: 828, height: 380)
+        let lowFrame = CaptionLayout.frame(content: CGSize(width: 260, height: 52),
+                                           safe: wideSafe, picture: wideSafe, controls: 0, elevation: 0)
+        let ctrlFrame = CaptionLayout.frame(content: CGSize(width: 260, height: 52),
+                                            safe: wideSafe, picture: wideSafe, controls: 66, elevation: 0)
+        try check(wideSafe.contains(lowFrame) && wideSafe.contains(ctrlFrame))
+        try check(lowFrame.maxY > ctrlFrame.maxY + 50)
+        try check(wideSafe.maxY - lowFrame.maxY <= 6.5)
         return checks
     }
 }

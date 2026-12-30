@@ -1,10 +1,18 @@
 import SwiftUI
 
 /// Only the decoder without AVKit needs a transport of its own.
-struct CompatiblePlayer: View {
+struct CompatiblePlayer<CaptionsMenu: View, PlaybackMenu: View>: View {
     let engine: CompatibleEngine
     let session: Session
-    @Binding var expanded: Bool
+    let immersive: Bool
+    let panelOpen: Bool
+    let title: String
+    let notice: String?
+    let onBack: () -> Void
+    let onToggleFullscreen: () -> Void
+    let onDismissPanel: () -> Void
+    @ViewBuilder let captionsMenu: () -> CaptionsMenu
+    @ViewBuilder let playbackMenu: () -> PlaybackMenu
 
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @Environment(\.accessibilitySwitchControlEnabled) private var switchControl
@@ -12,69 +20,363 @@ struct CompatiblePlayer: View {
     @State private var transportState = TransportVisibility()
     @State private var dragging = false
     @State private var adjusting = false
+    @State private var locked = false
+    @State private var lockHintToken = 0
+    @State private var showLockHint = false
     @State private var jumpDelta = 0
     @State private var jumpToken = 0
+    @State private var centerFlashToken = 0
+    @State private var centerFlashPlaying = false
+    @State private var scrubTarget: Int?
+    @State private var scrubDelta = 0
+    @State private var fillToast: String?
+    @State private var fillToastToken = 0
 
-    private var keepsControls: Bool { voiceOver || switchControl || dragging || !session.playing }
-    private var showsControls: Bool { transportState.visible || keepsControls }
+    private struct IdleKey: Equatable {
+        let activity: Int
+        let visible: Bool
+        let keep: Bool
+        let panelOpen: Bool
+        let locked: Bool
+        let loading: Bool
+    }
+
+    private var idleKey: IdleKey {
+        IdleKey(
+            activity: transportState.activity,
+            visible: transportState.visible,
+            keep: keepsControls,
+            panelOpen: panelOpen,
+            locked: locked,
+            loading: session.phase == .loading
+        )
+    }
+
+    // Do NOT keep controls permanently pinned while paused; tapping hides them
+    // immediately and idle playback or pause auto-hides after 4 seconds.
+    private var keepsControls: Bool { voiceOver || switchControl || dragging }
+    private var showsControls: Bool { !locked && !panelOpen && (transportState.visible || keepsControls) }
     private var motion: Animation? { reduceMotion ? nil : .easeOut(duration: 0.18) }
 
     var body: some View {
         GeometryReader { geometry in
             let compact = geometry.size.width > geometry.size.height
             ZStack {
-                CompatibleSurface(engine: engine, session: session, controls: showsControls ? 66 : 14,
-                                  tapped: { transportState.toggle() }, activity: touch, adjusting: { adjusting = $0 },
-                                  jumped: { delta in
-                                      jumpDelta = (jumpDelta == 0 || (jumpDelta > 0) != (delta > 0)) ? delta : jumpDelta + delta
-                                      jumpToken += 1
-                                  },
-                                  leaveFullscreen: { expanded = false; touch() }, expanded: expanded)
-                    .ignoresSafeArea(.container, edges: expanded ? .all : [])
+                CompatibleSurface(
+                    engine: engine,
+                    session: session,
+                    controls: showsControls ? 66 : 0,
+                    immersive: immersive,
+                    panelOpen: panelOpen,
+                    locked: locked,
+                    isJumpActive: jumpDelta != 0,
+                    jumpDirection: jumpDelta,
+                    tapped: { transportState.toggle() },
+                    tappedWhileLocked: {
+                        showLockHint = true
+                        lockHintToken += 1
+                    },
+                    tappedWhilePanelOpen: onDismissPanel,
+                    bumpIfVisible: { transportState.bumpIfVisible() },
+                    adjusting: { adjusting = $0 },
+                    jumped: { delta in
+                        jumpDelta = (jumpDelta == 0 || (jumpDelta > 0) != (delta > 0)) ? delta : jumpDelta + delta
+                        jumpToken += 1
+                    },
+                    centerToggled: {
+                        centerFlashPlaying = session.playing
+                        centerFlashToken += 1
+                    },
+                    scrubbing: { target, delta in
+                        scrubTarget = target
+                        scrubDelta = delta
+                    },
+                    fillToggled: { filled in
+                        fillToast = filled ? "填充画面" : "适应画面"
+                        fillToastToken += 1
+                    },
+                    leaveFullscreen: {
+                        onToggleFullscreen()
+                        touch()
+                    }
+                )
+                .ignoresSafeArea(.container, edges: (immersive && !panelOpen) ? .all : [])
+
+                if immersive && !panelOpen && session.phase != .loading {
+                    topBar
+                        .frame(maxHeight: .infinity, alignment: .top)
+                        .opacity(showsControls ? 1 : 0)
+                        .allowsHitTesting(showsControls)
+                        .accessibilityHidden(!showsControls)
+                }
+
                 if showsControls && session.phase != .loading {
-                    if !adjusting {
+                    if !adjusting && scrubTarget == nil {
                         transport
-                            .offset(y: compact ? -28 : 0)
+                            .offset(y: compact ? -14 : 0)
                             .transition(.opacity)
                     }
-                    CompatibleProgress(session: session, dragging: $dragging, expanded: $expanded, activity: touch)
-                        .frame(maxHeight: .infinity, alignment: .bottom)
-                        .transition(.opacity)
+                    CompatibleProgress(
+                        session: session,
+                        dragging: $dragging,
+                        immersive: immersive,
+                        onToggleFullscreen: onToggleFullscreen,
+                        activity: touch
+                    )
+                    .frame(maxHeight: .infinity, alignment: .bottom)
+                    .transition(.opacity)
                 }
-                if adjusting {
-                    Label("\(Int((session.brightness * 100).rounded()))%", systemImage: "sun.max.fill")
-                        .font(.headline.monospacedDigit())
-                        .padding(.horizontal, 16).padding(.vertical, 10)
-                        .background(.regularMaterial, in: Capsule())
-                        .allowsHitTesting(false)
-                } else if jumpDelta != 0 {
-                    let forward = jumpDelta > 0
-                    Label(forward ? "+\(jumpDelta) 秒" : "\(jumpDelta) 秒",
-                          systemImage: forward ? "goforward.10" : "gobackward.10")
-                        .font(.headline.monospacedDigit())
-                        .padding(.horizontal, 16).padding(.vertical, 10)
-                        .background(.regularMaterial, in: Capsule())
-                        .allowsHitTesting(false)
+
+                if immersive && !voiceOver && !panelOpen && session.phase != .loading {
+                    lockOverlay(compact: compact)
                 }
+
+                hudOverlay
             }
             .foregroundStyle(.white)
             .tint(.white)
             .animation(motion, value: showsControls)
+            .animation(motion, value: locked)
+            .animation(motion, value: showLockHint)
         }
-        .onChange(of: keepsControls) { _, _ in touch() }
-        .task(id: transportState.activity) {
-            guard !keepsControls, transportState.visible else { return }
+        .persistentSystemOverlays(immersive && !showsControls && !panelOpen ? .hidden : .automatic)
+        .onChange(of: keepsControls) { _, keep in
+            if keep { touch() }
+        }
+        .onChange(of: immersive) { _, active in
+            if !active {
+                locked = false
+                showLockHint = false
+            }
+        }
+        .onChange(of: panelOpen) { _, open in
+            if open {
+                locked = false
+                showLockHint = false
+            }
+        }
+        .onChange(of: voiceOver) { _, enabled in
+            if enabled { locked = false }
+        }
+        .task(id: idleKey) {
+            guard !keepsControls, !panelOpen, !locked, !idleKey.loading, transportState.visible else { return }
             do { try await Task.sleep(for: .seconds(4)) } catch { return }
-            if !keepsControls { transportState.visible = false }
+            if !keepsControls && !panelOpen && !locked && session.phase != .loading { transportState.hide() }
         }
         .task(id: jumpToken) {
             guard jumpDelta != 0 else { return }
             do { try await Task.sleep(for: .milliseconds(800)) } catch { return }
             jumpDelta = 0
         }
+        .task(id: centerFlashToken) {
+            guard centerFlashToken > 0 else { return }
+            do { try await Task.sleep(for: .milliseconds(650)) } catch { return }
+            centerFlashToken = 0
+        }
+        .task(id: lockHintToken) {
+            guard showLockHint else { return }
+            do { try await Task.sleep(for: .seconds(2.5)) } catch { return }
+            showLockHint = false
+        }
+        .task(id: fillToastToken) {
+            guard fillToast != nil else { return }
+            do { try await Task.sleep(for: .milliseconds(1100)) } catch { return }
+            fillToast = nil
+        }
         .accessibilityAction(.escape) {
-            if expanded { expanded = false }
+            if locked { locked = false }
+            else if immersive { onToggleFullscreen() }
             touch()
+        }
+    }
+
+    private var topBar: some View {
+        HStack(spacing: 12) {
+            Button {
+                onBack()
+            } label: {
+                Label("返回", systemImage: "chevron.backward")
+                    .labelStyle(.iconOnly)
+                    .font(.body.weight(.semibold))
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("compatBack")
+
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title)
+                    .font(.headline)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                if let notice {
+                    Text(notice)
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.white.opacity(0.8))
+                        .lineLimit(1)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            HStack(spacing: 6) {
+                Menu {
+                    Picker("播放速度", selection: Binding(get: { session.rate }, set: {
+                        session.setSpeed($0)
+                        touch()
+                    })) {
+                        ForEach(speeds, id: \.self) { speed in Text(speedLabel(speed)).tag(speed) }
+                    }
+                    .pickerStyle(.inline)
+                } label: {
+                    Text(speedLabel(session.rate))
+                        .font(.footnote.monospacedDigit().weight(.semibold))
+                        .padding(.horizontal, 8)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("播放速度")
+                .accessibilityValue(speedLabel(session.rate))
+                captionsMenu()
+                    .labelStyle(.iconOnly)
+                    .font(.body.weight(.semibold))
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+                playbackMenu()
+                    .labelStyle(.iconOnly)
+                    .font(.body.weight(.semibold))
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 12)
+        .padding(.top, 8)
+        .padding(.bottom, 16)
+        .background(
+            LinearGradient(colors: [.black.opacity(0.72), .clear], startPoint: .top, endPoint: .bottom)
+                .ignoresSafeArea(edges: [.top, .horizontal])
+        )
+    }
+
+    @ViewBuilder private func lockOverlay(compact: Bool) -> some View {
+        let verticalAlignment: Alignment = compact ? .leading : .bottomLeading
+        let bottomInset: CGFloat = compact ? 0 : 78
+        if locked {
+            if showLockHint {
+                HStack {
+                    Button {
+                        locked = false
+                        showLockHint = false
+                        touch()
+                    } label: {
+                        Label("解锁屏幕", systemImage: "lock.fill")
+                            .font(.subheadline.weight(.medium))
+                            .padding(.horizontal, 14)
+                            .frame(minHeight: 44)
+                            .background(.regularMaterial, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("unlockScreen")
+                    Spacer()
+                }
+                .padding(.leading, 16)
+                .padding(.bottom, bottomInset)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: verticalAlignment)
+                .transition(.opacity)
+            }
+        } else if showsControls {
+            HStack {
+                Button {
+                    locked = true
+                    transportState.hide()
+                    showLockHint = true
+                    lockHintToken += 1
+                } label: {
+                    Label("锁定屏幕", systemImage: "lock.open")
+                        .labelStyle(.iconOnly)
+                        .font(.body.weight(.medium))
+                        .frame(width: 44, height: 44)
+                        .background(.ultraThinMaterial, in: Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("lockScreen")
+                Spacer()
+            }
+            .padding(.leading, 16)
+            .padding(.bottom, bottomInset)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: verticalAlignment)
+            .transition(.opacity)
+        }
+    }
+
+    @ViewBuilder private var hudOverlay: some View {
+        let topHudOffset: CGFloat = (immersive && showsControls) ? 68 : (immersive ? 18 : 14)
+        ZStack {
+            if session.isSpeedBoosted {
+                VStack {
+                    Label("\(speedLabel(session.boostedRate)) 倍速播放中", systemImage: "forward.fill")
+                        .font(.subheadline.weight(.semibold).monospacedDigit())
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 9)
+                        .background(.regularMaterial, in: Capsule())
+                        .padding(.top, topHudOffset)
+                        .accessibilityIdentifier("speedBoostBadge")
+                    Spacer()
+                }
+                .allowsHitTesting(false)
+            } else if let fillToast {
+                VStack {
+                    Text(fillToast)
+                        .font(.subheadline.weight(.semibold))
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 9)
+                        .background(.regularMaterial, in: Capsule())
+                        .padding(.top, topHudOffset)
+                    Spacer()
+                }
+                .allowsHitTesting(false)
+            }
+
+            if let target = scrubTarget {
+                let deltaSeconds = Int((Double(scrubDelta) / 1000).rounded())
+                let sign = deltaSeconds >= 0 ? "+" : ""
+                VStack(spacing: 4) {
+                    Text("\(playbackTime(target)) / \(playbackTime(session.duration))")
+                        .font(.headline.monospacedDigit())
+                    Text("\(sign)\(deltaSeconds) 秒")
+                        .font(.subheadline.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 18)
+                .padding(.vertical, 12)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .allowsHitTesting(false)
+            } else if adjusting {
+                Label("\(Int((session.brightness * 100).rounded()))%", systemImage: "sun.max.fill")
+                    .font(.headline.monospacedDigit())
+                    .padding(.horizontal, 16).padding(.vertical, 10)
+                    .background(.regularMaterial, in: Capsule())
+                    .allowsHitTesting(false)
+            } else if jumpDelta != 0 {
+                let forward = jumpDelta > 0
+                let symbol = forward ? "goforward.\(session.prefs.skipInterval)" : "gobackward.\(session.prefs.skipInterval)"
+                HStack {
+                    if forward { Spacer() }
+                    Label(forward ? "+\(jumpDelta) 秒" : "\(jumpDelta) 秒", systemImage: symbol)
+                        .font(.headline.monospacedDigit())
+                        .padding(.horizontal, 16).padding(.vertical, 10)
+                        .background(.regularMaterial, in: Capsule())
+                        .padding(.horizontal, 32)
+                    if !forward { Spacer() }
+                }
+                .allowsHitTesting(false)
+            } else if centerFlashToken > 0 && !showsControls {
+                Image(systemName: centerFlashPlaying ? "play.fill" : "pause.fill")
+                    .font(.title2)
+                    .frame(width: 52, height: 52)
+                    .background(.regularMaterial, in: Circle())
+                    .allowsHitTesting(false)
+            }
         }
     }
 
@@ -119,6 +421,14 @@ struct CompatiblePlayer: View {
         activity += 1
     }
 
+    func bumpIfVisible() {
+        if visible { activity += 1 }
+    }
+
+    func hide() {
+        visible = false
+    }
+
     func toggle() {
         if visible { visible = false }
         else { reveal() }
@@ -128,15 +438,24 @@ struct CompatiblePlayer: View {
 private struct CompatibleProgress: View {
     let session: Session
     @Binding var dragging: Bool
-    @Binding var expanded: Bool
+    let immersive: Bool
+    let onToggleFullscreen: () -> Void
     let activity: () -> Void
     @State private var scrub: Double?
     @Environment(\.dynamicTypeSize) private var textSize
 
-    private var progress: Double { scrub ?? Double(min(session.duration, session.position)) }
+    private var progress: Double { scrub ?? Double(min(session.duration, session.displayPosition)) }
+
+    private var trailingTime: String {
+        if session.prefs.showRemainingTime && session.duration > 0 {
+            let remaining = max(0, session.duration - Int(progress))
+            return "-\(playbackTime(remaining))"
+        }
+        return playbackTime(session.duration)
+    }
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 10) {
             Text(playbackTime(Int(progress))).accessibilityHidden(true)
             Slider(value: Binding(get: { progress }, set: { value in
                 if dragging { scrub = value }
@@ -155,15 +474,25 @@ private struct CompatibleProgress: View {
             .accessibilityIdentifier("compatTimeline")
             .disabled(session.duration == 0)
             if !textSize.isAccessibilitySize {
-                Text(playbackTime(session.duration))
-                    .foregroundStyle(.white.opacity(0.86)).accessibilityHidden(true)
+                Button {
+                    session.prefs.showRemainingTime.toggle()
+                    activity()
+                } label: {
+                    Text(trailingTime)
+                        .foregroundStyle(.white.opacity(0.86))
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(session.prefs.showRemainingTime ? "切换为总时长" : "切换为剩余时间")
+                .accessibilityValue(trailingTime)
             }
             Button {
-                expanded.toggle()
+                onToggleFullscreen()
                 activity()
             } label: {
-                Label(expanded ? "退出全屏" : "全屏",
-                      systemImage: expanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                Label(immersive ? "退出全屏" : "全屏",
+                      systemImage: immersive ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
                     .labelStyle(.iconOnly).font(.body.weight(.semibold))
                     .frame(width: 44, height: 44).contentShape(Rectangle())
             }
@@ -172,10 +501,10 @@ private struct CompatibleProgress: View {
         }
         .font(.footnote.monospacedDigit().weight(.medium))
         .lineLimit(1).minimumScaleFactor(0.7)
-        .padding(.leading, 22).padding(.trailing, 10).padding(.bottom, 8)
+        .padding(.leading, 18).padding(.trailing, 10).padding(.bottom, 6)
         .padding(.top, 12)
         .background(LinearGradient(colors: [.clear, .black.opacity(0.74)],
                                    startPoint: .top, endPoint: .bottom)
-                        .ignoresSafeArea(edges: .bottom))
+                        .ignoresSafeArea(edges: [.bottom, .horizontal]))
     }
 }

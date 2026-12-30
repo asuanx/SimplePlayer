@@ -6,6 +6,12 @@ struct SoundTrack: Identifiable, Equatable {
     let name: String
 }
 
+struct Chapter: Identifiable, Equatable {
+    let id: Int
+    let title: String
+    let startMs: Int
+}
+
 @MainActor protocol PlaybackEngine: AnyObject {
     var milliseconds: Int { get }
     var length: Int { get }
@@ -17,6 +23,9 @@ struct SoundTrack: Identifiable, Equatable {
     var tracks: [SoundTrack] { get }
     var selected: Int { get }
     var videoSize: CGSize { get }
+    var chapters: [Chapter] { get }
+    var audioDelayMs: Int { get set }
+    var supportsAudioDelay: Bool { get }
     func select(_ id: Int)
     func play()
     func pause()
@@ -35,17 +44,23 @@ extension CMTime {
 @MainActor final class NativeEngine: PlaybackEngine {
     let player: AVPlayer
     let videoSize: CGSize
+    let chapters: [Chapter]
     private let item: AVPlayerItem
     private var boundary: Any?
     private var tokens: [NSObjectProtocol] = []
+    private var observations: [NSKeyValueObservation] = []
     private var group: AVMediaSelectionGroup?
     private var legible: AVMediaSelectionGroup?
     private(set) var ended = false
     private var lateFailure: Error?
     var wake: (() -> Void)?
+    var audioDelayMs: Int { get { 0 } set {} }
+    var supportsAudioDelay: Bool { false }
 
-    init(asset: AVURLAsset, audio: AVMediaSelectionGroup?, text: AVMediaSelectionGroup?, videoSize: CGSize = .zero) {
+    init(asset: AVURLAsset, audio: AVMediaSelectionGroup?, text: AVMediaSelectionGroup?,
+         videoSize: CGSize = .zero, chapters: [Chapter] = []) {
         self.videoSize = videoSize
+        self.chapters = chapters
         item = AVPlayerItem(asset: asset)
         player = AVPlayer(playerItem: item)
         player.allowsExternalPlayback = false
@@ -66,6 +81,12 @@ extension CMTime {
                 }
             })
         }
+        observations.append(player.observe(\.rate, options: [.new]) { [weak self] _, _ in
+            DispatchQueue.main.async { self?.wake?() }
+        })
+        observations.append(player.observe(\.timeControlStatus, options: [.new]) { [weak self] _, _ in
+            DispatchQueue.main.async { self?.wake?() }
+        })
     }
 
     static func classify(_ error: Error?) -> Failure {
@@ -87,7 +108,8 @@ extension CMTime {
         if let boundary { player.removeTimeObserver(boundary); self.boundary = nil }
         if captions, let legible { item.select(nil, in: legible) }
         let points = times.filter { $0 >= 0 }.map { NSValue(time: .at($0)) }
-        if !points.isEmpty {
+        // Avoid overwhelming AVPlayer with thousands of boundaries on long subtitle files.
+        if !points.isEmpty && points.count <= 1200 {
             boundary = player.addBoundaryTimeObserver(forTimes: points, queue: .main) { [weak self] in
                 MainActor.assumeIsolated { self?.wake?() }
             }
@@ -131,6 +153,8 @@ extension CMTime {
     func stop() {
         wake = nil
         observe([], captions: false)
+        observations.forEach { $0.invalidate() }
+        observations.removeAll()
         tokens.forEach { NotificationCenter.default.removeObserver($0) }
         tokens.removeAll()
         item.cancelPendingSeeks()
@@ -144,6 +168,12 @@ extension CMTime {
     private let player = VLCMediaPlayer(options: ["--no-sub-autodetect-file", "--no-spu", "--no-osd",
                                                   "--no-video-title-show", "--no-metadata-network-access", "--quiet"])
     private var desired: Float = 1
+    private var appliedRate: Float = 1
+    private var wasRunning = false
+    private var desiredAudioDelayMs = 0
+    private var cachedChapterTitle: Int32?
+    private var cachedChapters: [Chapter] = []
+    private var chapterProbes = 0
     private var pending: (confirmation: SeekConfirmation, done: (Bool) -> Void)?
     private var clock = SampledMediaPosition()
     private var waitingForSurface = false
@@ -153,6 +183,7 @@ extension CMTime {
     private var lastVideo = CGSize.zero
     var fittedSize: CGSize? { filling ? nil : lastVideo }
     var videoSize: CGSize { lastVideo.width > 0 && lastVideo.height > 0 ? lastVideo : player.videoSize }
+    var supportsAudioDelay: Bool { true }
     var onGeometryChange: (() -> Void)?
 
     init(url: URL) {
@@ -171,9 +202,22 @@ extension CMTime {
             waitingForSurface = false
             player.play()
             player.rate = desired
+            appliedRate = desired
+            if desiredAudioDelayMs != 0 {
+                player.currentAudioPlaybackDelay = desiredAudioDelayMs * 1000
+            }
         }
         if player.currentVideoSubTitleIndex >= 0 { player.currentVideoSubTitleIndex = -1 }
         let running = player.isPlaying
+        // Some decoders round or reject the requested rate. Retry on resume,
+        // not on every display tick while a non-exact rate is reported.
+        if !wasRunning && PlaybackRules.shouldSyncCompatibleRate(
+            running: running, desired: Double(desired), applied: Double(appliedRate), actual: Double(player.rate)
+        ) {
+            player.rate = desired
+            appliedRate = desired
+        }
+        wasRunning = running
         let sample = max(0, player.time.value?.intValue ?? 0)
         let host = CMClockGetTime(CMClockGetHostTimeClock()).ms
         clock.update(media: sample, host: host,
@@ -184,6 +228,9 @@ extension CMTime {
             let stats = player.media?.statistics
             ready = PlaybackRules.hasFirstPicture(displayed: Int(stats?.displayedPictures ?? 0),
                                                   decoded: Int(stats?.decodedVideo ?? 0), mediaTime: sample)
+            if ready && desiredAudioDelayMs != 0 {
+                player.currentAudioPlaybackDelay = desiredAudioDelayMs * 1000
+            }
         }
         if fill != filling || lastSize != bounds || lastVideo != video {
             lastSize = bounds
@@ -215,8 +262,49 @@ extension CMTime {
         set {
             if desired != newValue { clock.hold() }
             desired = newValue
-            player.rate = newValue
+            if player.isPlaying {
+                player.rate = newValue
+                appliedRate = newValue
+            }
         }
+    }
+    var audioDelayMs: Int {
+        get { desiredAudioDelayMs }
+        set {
+            let clamped = min(5000, max(-5000, newValue))
+            desiredAudioDelayMs = clamped
+            player.currentAudioPlaybackDelay = clamped * 1000
+        }
+    }
+    var chapters: [Chapter] {
+        guard ready else { return cachedChapters }
+        let titleIndex: Int32 = player.currentTitleIndex >= 0 ? player.currentTitleIndex : 0
+        if cachedChapterTitle == titleIndex && (!cachedChapters.isEmpty || chapterProbes >= 5) {
+            return cachedChapters
+        }
+        if cachedChapterTitle != titleIndex {
+            cachedChapterTitle = titleIndex
+            cachedChapters = []
+            chapterProbes = 0
+        }
+        chapterProbes += 1
+        guard player.numberOfChapters(forTitle: titleIndex) > 1 else { return [] }
+        guard let raw = player.chapterDescriptions(ofTitle: titleIndex) as? [[String: Any]] else { return [] }
+        var list: [Chapter] = []
+        list.reserveCapacity(raw.count)
+        for (index, item) in raw.enumerated() {
+            let start = (item[VLCChapterDescriptionTimeOffset] as? NSNumber)?.intValue ?? 0
+            let rawName = (item[VLCChapterDescriptionName] as? String)?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let name = rawName.isEmpty ? String(localized: "第 \(index + 1) 章") : rawName
+            list.append(Chapter(id: index, title: name, startMs: max(0, start)))
+        }
+        let sorted = list
+            .sorted { $0.startMs == $1.startMs ? $0.id < $1.id : $0.startMs < $1.startMs }
+            .enumerated()
+            .map { Chapter(id: $0.offset, title: $0.element.title, startMs: $0.element.startMs) }
+        cachedChapters = sorted.count > 1 ? sorted : []
+        return cachedChapters
     }
     var tracks: [SoundTrack] {
         zip(player.audioTrackIndexes, player.audioTrackNames).compactMap { pair in
@@ -227,10 +315,14 @@ extension CMTime {
     var selected: Int { Int(player.currentAudioTrackIndex) }
     func select(_ id: Int) { player.currentAudioTrackIndex = Int32(id) }
     func play() {
+        wasRunning = false
         if ended {
             clock = SampledMediaPosition()
             ready = false
             pending = nil
+            cachedChapterTitle = nil
+            cachedChapters = []
+            chapterProbes = 0
             player.stop()
         }
         if surface.window == nil || surface.bounds.isEmpty {
@@ -240,11 +332,18 @@ extension CMTime {
         waitingForSurface = false
         player.play()
         player.rate = desired
+        appliedRate = desired
+        if desiredAudioDelayMs != 0 {
+            player.currentAudioPlaybackDelay = desiredAudioDelayMs * 1000
+        }
     }
     func pause() {
         waitingForSurface = false
+        wasRunning = false
         clock.hold()
-        if player.isPlaying { player.pause() }
+        // The app may be suspended while VLC is still opening or buffering.
+        // Its pause API is idempotent, even before isPlaying becomes true.
+        player.pause()
     }
     func seek(_ position: Int, completion: @escaping (Bool) -> Void) {
         clock.hold()
@@ -260,6 +359,10 @@ extension CMTime {
     func stop() {
         waitingForSurface = false
         ready = false
+        appliedRate = 1
+        cachedChapterTitle = nil
+        cachedChapters = []
+        chapterProbes = 0
         clock = SampledMediaPosition()
         pending = nil
         onGeometryChange = nil

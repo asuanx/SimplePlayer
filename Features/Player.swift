@@ -1,8 +1,13 @@
 import SwiftUI
 
 private enum PlaybackPanel: String, Identifiable {
-    case adjustments, captions
+    case adjustments, captions, chapters
     var id: Self { self }
+}
+
+private enum ActiveSheet: String, Identifiable {
+    case adjustments, captions, chapters, encoding
+    var id: String { rawValue }
 }
 
 struct Player: View {
@@ -10,15 +15,39 @@ struct Player: View {
     @State private var picker: Pick?
     @State private var reselecting = false
     @State private var panel: PlaybackPanel?
+    @State private var captionPath: [CaptionRoute] = []
     @State private var expanded = false
-    @State private var autoLandscape = false
     @State private var confirmed = false
     @State private var mutedNotice = false
+    @State private var containerWidth: CGFloat = 0
+    @State private var loadedVideoID: UUID?
+    @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @Environment(\.verticalSizeClass) private var verticalSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var event: UUID? {
         session.phase == .loading || session.phase == .failed ? nil : session.captionEvent
+    }
+
+    private var isLandscape: Bool { verticalSize == .compact }
+    private var isCompatible: Bool { session.engine is CompatibleEngine }
+    private var immersive: Bool { isCompatible && (expanded || isLandscape) }
+    private var activeModal: ActiveSheet? {
+        if session.pending != nil { return .encoding }
+        switch panel {
+        case .adjustments: return .adjustments
+        case .captions: return .captions
+        case .chapters: return .chapters
+        case nil: return nil
+        }
+    }
+    private var showSidePanel: Bool { isLandscape && activeModal != nil }
+    private var hidesNavigationChrome: Bool { immersive || showSidePanel }
+    private var sideDrawerWidth: CGFloat {
+        guard containerWidth > 0 else { return 340 }
+        let preferred = max(containerWidth * 0.45, 300)
+        return min(preferred, max(300, containerWidth * 0.52))
     }
 
     private var title: String {
@@ -26,36 +55,42 @@ struct Player: View {
         return (name as NSString).deletingPathExtension
     }
 
+    private var immersiveNoticeText: String? {
+        if session.reading { return String(localized: "正在读取字幕…") }
+        if confirmed && session.enabled, let timeline = session.timeline {
+            let first = timestamp(session.firstTime, precise: true)
+            let time = session.firstTime < 3600000 ? String(first.dropFirst(3)) : first
+            return "\(session.entry?.subtitle?.name ?? "") · \(timeline.cues.count) 条 · 首条 \(time)"
+        }
+        if mutedNotice { return String(localized: "视频没有音轨") }
+        return nil
+    }
+
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
-            if let native = session.engine as? NativeEngine {
-                NativeSurface(engine: native, session: session)
-                    .id(ObjectIdentifier(native))
-            } else if let other = session.engine as? CompatibleEngine {
-                CompatiblePlayer(engine: other, session: session, expanded: $expanded)
-                    .id(ObjectIdentifier(other))
+            HStack(spacing: 0) {
+                stage
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .accessibilityHidden(showSidePanel && voiceOver)
+                    .ignoresSafeArea(.keyboard)
+                if showSidePanel {
+                    SideDrawer(width: sideDrawerWidth, onDismiss: dismissDrawer) {
+                        drawerContent
+                    }
+                    .transition(reduceMotion ? .opacity : .move(edge: .trailing))
+                }
             }
-            if session.phase == .loading {
-                ProgressView("正在打开…").tint(.white).allowsHitTesting(false)
-            } else if session.phase == .failed {
-                ContentUnavailableView {
-                    Label("无法播放", systemImage: "exclamationmark.triangle")
-                } description: {
-                    if let reason = session.failureReason { Text(reason) }
-                } actions: {
-                    Button("重新选择文件") {
-                        reselecting = true
-                        picker = .allVideo
-                    }
-                    .buttonStyle(.borderedProminent).controlSize(.large)
-                    if session.canRetry {
-                        Button("重试") { session.retry() }
-                            .buttonStyle(.bordered).controlSize(.large)
-                    }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background {
+                GeometryReader { proxy in
+                    Color.clear
+                        .onAppear { containerWidth = proxy.size.width }
+                        .onChange(of: proxy.size.width) { _, width in containerWidth = width }
                 }
             }
         }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: showSidePanel)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .environment(\.colorScheme, .dark)
         .navigationTitle(title)
@@ -63,15 +98,17 @@ struct Player: View {
         .toolbarBackground(Color.black, for: .navigationBar)
         .toolbarBackground(.visible, for: .navigationBar)
         .toolbarColorScheme(.dark, for: .navigationBar)
-        .toolbar(expanded ? .hidden : .visible, for: .navigationBar)
-        .statusBarHidden(expanded)
+        .toolbar(hidesNavigationChrome ? .hidden : .visible, for: .navigationBar)
+        .statusBarHidden(hidesNavigationChrome)
         .toolbar {
-            if session.reading || (confirmed && session.enabled) || mutedNotice {
-                ToolbarItem(placement: .principal) { playbackNotice }
-            }
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                captionsMenu
-                playbackMenu
+            if !hidesNavigationChrome {
+                if session.reading || (confirmed && session.enabled) || mutedNotice {
+                    ToolbarItem(placement: .principal) { playbackNotice }
+                }
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    captionsMenu
+                    playbackMenu
+                }
             }
         }
         .task(id: event) {
@@ -103,14 +140,16 @@ struct Player: View {
             .presentationDragIndicator(.visible)
             .preferredColorScheme(.dark)
         }
-        .sheet(item: $panel) { panel in
-            switch panel {
-            case .adjustments: PlaybackAdjustments(session: session).preferredColorScheme(.dark)
-            case .captions: CaptionSettings(session: session).preferredColorScheme(.dark)
+        .sheet(item: Binding(
+            get: { isLandscape ? nil : activeModal },
+            set: { newValue in
+                if newValue == nil && !isLandscape {
+                    dismissActiveModal()
+                }
             }
-        }
-        .sheet(isPresented: Binding(get: { session.pending != nil }, set: { if !$0 { session.pending = nil } })) {
-            if let pending = session.pending { EncodingSheet(session: session, item: pending).preferredColorScheme(.dark) }
+        )) { active in
+            portraitSheetContent(active)
+                .preferredColorScheme(.dark)
         }
         .alert(session.subtitleIssue ? (session.timeline == nil ? "无法加载字幕" : "字幕未更换") : "无法播放",
                isPresented: Binding(get: { session.issue != nil }, set: { if !$0 { session.issue = nil } })) {
@@ -131,30 +170,152 @@ struct Player: View {
             }
             Button("取消", role: .cancel) { session.subtitleIssue = false }
         } message: { Text(session.issue ?? "") }
-        .onChange(of: session.phase) { _, phase in
-            if phase == .failed || phase == .loading { expanded = false }
+        .onDisappear {
+            session.endSpeedBoost()
         }
-        .onChange(of: expanded) { _, full in
-            if full {
-                if session.isLandscapeVideo && !ScreenOrientation.isLandscape {
-                    autoLandscape = true
-                    ScreenOrientation.enterLandscape()
+        .onChange(of: showSidePanel) { _, _ in
+            UIAccessibility.post(notification: .screenChanged, argument: nil)
+        }
+        .onChange(of: isLandscape) { _, _ in
+            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        }
+        .onChange(of: session.entry?.id, initial: true) { _, newID in
+            if let newID {
+                if let previous = loadedVideoID, previous != newID {
+                    resetPlayerUIForNewVideo()
                 }
-            } else if autoLandscape {
-                autoLandscape = false
-                ScreenOrientation.restorePortrait()
+                loadedVideoID = newID
             }
-        }
-        #if DEBUG && targetEnvironment(simulator)
-        .onChange(of: session.entry?.id, initial: true) { _, id in
-            guard id != nil, let name = ProcessInfo.processInfo.environment["SYNTHETIC_VIDEO"],
+            #if DEBUG && targetEnvironment(simulator)
+            guard newID != nil, let name = ProcessInfo.processInfo.environment["SYNTHETIC_VIDEO"],
                   session.entry?.video.name == name, session.entry?.subtitle == nil,
                   session.entry?.disabled == false else { return }
             let scenic = ["First Light.mp4", "First Light.mkv", "Daybreak.mp4"].contains(name)
             let file = scenic ? "Lake.srt" : "captions.srt"
             session.loadText(url: Bundle.main.bundleURL.appendingPathComponent("Generated/\(file)"))
+            #endif
         }
-        #endif
+        .onChange(of: session.phase) { _, phase in
+            if phase == .failed {
+                resetPlayerUIForNewVideo()
+            }
+        }
+    }
+
+    private var stage: some View {
+        ZStack {
+            if let native = session.engine as? NativeEngine {
+                NativeSurface(engine: native, session: session)
+                    .id(ObjectIdentifier(native))
+            } else if let other = session.engine as? CompatibleEngine {
+                CompatiblePlayer(
+                    engine: other,
+                    session: session,
+                    immersive: immersive,
+                    panelOpen: showSidePanel,
+                    title: title,
+                    notice: immersiveNoticeText,
+                    onBack: {
+                        expanded = false
+                        panel = nil
+                        captionPath = []
+                        ScreenOrientation.lockPortrait()
+                        dismiss()
+                    },
+                    onToggleFullscreen: toggleCompatibleFullscreen,
+                    onDismissPanel: dismissDrawer,
+                    captionsMenu: { captionsMenu },
+                    playbackMenu: { playbackMenu }
+                )
+                .id(ObjectIdentifier(other))
+            }
+            if session.phase == .loading {
+                ProgressView("正在打开…").tint(.white).allowsHitTesting(false)
+            } else if session.phase == .failed {
+                ContentUnavailableView {
+                    Label("无法播放", systemImage: "exclamationmark.triangle")
+                } description: {
+                    if let reason = session.failureReason { Text(reason) }
+                } actions: {
+                    Button("重新选择文件") {
+                        reselecting = true
+                        picker = .allVideo
+                    }
+                    .buttonStyle(.borderedProminent).controlSize(.large)
+                    if session.canRetry {
+                        Button("重试") { session.retry() }
+                            .buttonStyle(.bordered).controlSize(.large)
+                    }
+                }
+            }
+        }
+    }
+
+    private func resetPlayerUIForNewVideo() {
+        expanded = false
+        panel = nil
+        captionPath = []
+        ScreenOrientation.resetForNewVideo()
+    }
+
+    private func toggleCompatibleFullscreen() {
+        if immersive {
+            expanded = false
+            if ScreenOrientation.isLandscape || ScreenOrientation.isLockedLandscape {
+                ScreenOrientation.exitLandscapeToPortrait()
+            }
+        } else {
+            expanded = true
+            if session.isLandscapeVideo && !ScreenOrientation.isLandscape {
+                ScreenOrientation.enterLandscape()
+            }
+        }
+    }
+
+    private func dismissActiveModal() {
+        if session.pending != nil {
+            session.pending = nil
+        } else {
+            panel = nil
+            captionPath = []
+        }
+    }
+
+    private func dismissDrawer() {
+        dismissActiveModal()
+    }
+
+    @ViewBuilder private var drawerContent: some View {
+        if let pending = session.pending {
+            EncodingSheet(session: session, item: pending, inDrawer: true, onDismiss: { session.pending = nil })
+        } else if let active = panel {
+            switch active {
+            case .adjustments:
+                PlaybackAdjustments(session: session, inDrawer: true, onDismiss: { panel = nil })
+            case .captions:
+                CaptionSettings(session: session, path: $captionPath, inDrawer: true, onDismiss: {
+                    panel = nil
+                    captionPath = []
+                })
+            case .chapters:
+                ChapterList(session: session, inDrawer: true, onDismiss: { panel = nil })
+            }
+        }
+    }
+
+    @ViewBuilder private func portraitSheetContent(_ active: ActiveSheet) -> some View {
+        switch active {
+        case .encoding:
+            if let pending = session.pending {
+                EncodingSheet(session: session, item: pending)
+            }
+        case .adjustments:
+            PlaybackAdjustments(session: session)
+        case .captions:
+            CaptionSettings(session: session, path: $captionPath)
+        case .chapters:
+            ChapterList(session: session)
+        }
     }
 
     private var captionsMenu: some View {
@@ -178,6 +339,20 @@ struct Player: View {
                     if session.active.isEmpty && session.timeline != nil {
                         Button { session.jumpToFirstCaption() } label: {
                             Label("跳到首条", systemImage: "backward.end")
+                        }
+                    }
+                    if session.enabled && session.timeline != nil {
+                        Button { session.jumpToPreviousCaption() } label: {
+                            Label("上一句字幕", systemImage: "chevron.backward.to.line")
+                        }
+                        Button { session.jumpToNextCaption() } label: {
+                            Label("下一句字幕", systemImage: "chevron.forward.to.line")
+                        }
+                    }
+                    if session.isRepeatingCue || session.currentRepeatRange != nil {
+                        Button { session.toggleCueRepeat() } label: {
+                            Label(session.isRepeatingCue ? "停止单句循环" : "循环当前句",
+                                  systemImage: session.isRepeatingCue ? "repeat.1.circle.fill" : "repeat.1")
                         }
                     }
                     if session.enabled {
@@ -227,19 +402,16 @@ struct Player: View {
                         Label(session.selectedTrackName.map { "音轨 · \($0)" } ?? "音轨", systemImage: "waveform")
                     }
                 }
+                if session.chapters.count >= 2 {
+                    Button { panel = .chapters } label: {
+                        Label("章节（\(session.chapters.count)）", systemImage: "list.bullet.indent")
+                    }
+                }
                 Toggle(isOn: $session.fill) {
                     Label("填充画面", systemImage: "arrow.up.left.and.down.right.magnifyingglass")
                 }
-                Button {
-                    autoLandscape = false
-                    if verticalSize == .compact {
-                        ScreenOrientation.restorePortrait()
-                    } else {
-                        ScreenOrientation.enterLandscape()
-                    }
-                } label: {
-                    Label(verticalSize == .compact ? "竖屏观看" : "横屏观看",
-                          systemImage: verticalSize == .compact ? "rotate.left" : "rotate.right")
+                Toggle(isOn: $session.looping) {
+                    Label("单曲循环", systemImage: "repeat")
                 }
                 Menu {
                     Picker("定时停止", selection: Binding(get: { session.sleepTimer }, set: session.setSleepTimer)) {

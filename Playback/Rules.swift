@@ -29,7 +29,7 @@ struct SampledMediaPosition {
     mutating func hold() { speed = 0 }
 
     mutating func update(media: Int, host: Int, running: Bool, rate: Double) {
-        let canAdvance = running && rate.isFinite && rate > 0 && rate <= 2
+        let canAdvance = running && rate.isFinite && rate > 0 && rate <= 4
         if media != last {
             last = media
             anchor = host
@@ -94,6 +94,61 @@ enum SleepTimer: Int, CaseIterable, Identifiable, Hashable {
 }
 
 struct PlaybackRules {
+    static let skipIntervals = [5, 10, 15, 30]
+    static let longPressSpeeds: [Double] = [2.0, 2.5, 3.0]
+    static let minCueRepeatDurationMs = 300
+
+    static func clampSkipInterval(_ seconds: Int) -> Int {
+        skipIntervals.contains(seconds) ? seconds : 10
+    }
+
+    static func clampLongPressSpeed(_ speed: Double) -> Double {
+        longPressSpeeds.first(where: { abs($0 - speed) < 0.01 }) ?? 2.0
+    }
+
+    static func horizontalSeekDelta(translationX: Double, width: Double, duration: Int) -> Int {
+        guard translationX.isFinite, width.isFinite, width > 0, duration > 0 else { return 0 }
+        let span = min(duration, min(120_000, max(15_000, Int((Double(duration) * 0.25).rounded()))))
+        return Int((translationX / width * Double(span)).rounded())
+    }
+
+    static func boostedSpeed(current: Double, target: Double) -> Double? {
+        guard current.isFinite, target.isFinite, target > current + 0.01 else { return nil }
+        return target
+    }
+
+    static func shouldSyncCompatibleRate(running: Bool, desired: Double, applied: Double, actual: Double) -> Bool {
+        guard running, desired.isFinite, desired > 0 else { return false }
+        return abs(applied - desired) > 0.001 || abs(actual - desired) > 0.01
+    }
+
+    static func cueRepeatRange(cues: [Cue], offset: Int, duration: Int) -> ClosedRange<Int>? {
+        guard !cues.isEmpty else { return nil }
+        let rawStart = cues.map { $0.start + offset }.min() ?? 0
+        let rawEnd = cues.map { $0.end + offset }.max() ?? 0
+        let start = max(0, rawStart)
+        let end = duration > 0 ? min(duration, rawEnd) : rawEnd
+        guard duration == 0 || start < duration else { return nil }
+        guard end - start >= minCueRepeatDurationMs else { return nil }
+        return start...end
+    }
+
+    static func shouldTriggerCueRepeat(range: ClosedRange<Int>, position: Int,
+                                       playing: Bool, seeking: Bool, ended: Bool) -> Bool {
+        guard !seeking, playing || ended else { return false }
+        return ended || position >= range.upperBound
+    }
+
+    static func canArmCueRepeat(range: ClosedRange<Int>, actualPosition: Int, seekSucceeded: Bool) -> Bool {
+        seekSucceeded && actualPosition >= range.lowerBound - 300 && actualPosition < range.upperBound
+    }
+
+    static func isOutsideCueRepeatWindow(range: ClosedRange<Int>, position: Int, rate: Double = 1.0) -> Bool {
+        let effectiveRate = rate.isFinite ? max(1.0, rate) : 1.0
+        let upperAllowance = max(600, Int((600.0 * effectiveRate).rounded()))
+        return position < range.lowerBound - 300 || position > range.upperBound + upperAllowance
+    }
+
     static func hasFirstPicture(displayed: Int, decoded: Int, mediaTime: Int) -> Bool {
         displayed > 0 || (decoded == 0 && mediaTime > 0)
     }
