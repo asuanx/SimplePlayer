@@ -2,7 +2,7 @@
 
 [截图来源 f079d12](https://github.com/asuanx/SimplePlayer/actions/runs/52658046850) · [核心测试、UI 测试和无签名 Release](Evidence/52658046850/xcode.log) · [小屏检查](Evidence/52658046850/display.log)
 
-除标注的旧版对照外，本页截图来自这次运行中已通过的界面用例。同一轮的 AVI 用例受菜单等待影响，跳过了第二条对白。该问题与后续复测记录详见 [验收报告](Acceptance.md)。
+除标注的旧版对照外，本页截图来自该轮通过的界面用例。其后修复了兼容引擎暂停定位时进度退回旧时间的问题，画面布局不变。[最终回归](https://github.com/asuanx/SimplePlayer/actions/runs/52666304631) 全部通过。见 [AVI 五步定位原图与测试结果](Acceptance.md#最终回归)。
 
 以下图片由 XCUITest 从正在运行的 iPhone 模拟器截取。链接保留原始 PNG，页面中只缩小显示。设备为 iPhone 17 和 iPhone SE 第三代模拟器，系统版本为 iOS 27.2。实机外观会随 iOS 版本、机型、显示设置和视频比例变化。
 

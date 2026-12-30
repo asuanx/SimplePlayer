@@ -1,0 +1,15 @@
+mp4-intro       1883 ms  bilingual  match 0.992  margin 0.030
+mp4-29         29267 ms  question   match 0.991  margin 0.038
+mov-intro       1600 ms  bilingual  match 0.978  margin 0.028
+mov-29         29983 ms  question   match 0.972  margin 0.029
+mkv-intro       2200 ms  bilingual  match 0.992  margin 0.060
+mkv-29         29583 ms  question   match 0.992  margin 0.034
+avi-intro       1667 ms  bilingual  match 0.986  margin 0.029
+avi-29         29017 ms  question   match 0.986  margin 0.036
+avi-paused      3133 ms  bilingual  match 0.987  margin 0.038
+avi-forward    13117 ms  bilingual  match 0.987  margin 0.051
+avi-back        3117 ms  bilingual  match 0.986  margin 0.046
+avi-scrub      20200 ms  blank      match 0.986  margin 0.036
+avi-resumed    26733 ms  blank      match 0.987  margin 0.031
+Video deltas: forward +9984, back -10000, resume +6533 ms
+Four formats and the AVI seek sequence passed the burned-in frame check.

@@ -2,6 +2,23 @@
 
 执行 Scripts/check.ps1、Scripts/test.sh，真机安装流程见 [Build.md](Build.md)。下表区分 Windows 逻辑、iPhone 模拟器和实机。各文件路径相对仓库根目录。
 
+## 最终回归
+
+[第 17 轮，应用提交 bcf440c](https://github.com/asuanx/SimplePlayer/actions/runs/52666304631) 运行 16 分 12 秒，全部步骤通过。iPhone 17 模拟器 [13 项核心与集成测试、18 项界面测试](Evidence/52666304631/xcode.log) 全部通过。iPhone SE 第三代在深色、大字与增强对比度下 [复测 3 项](Evidence/52666304631/display.log) 全部通过。无签名 Release 通过 iPhone arm64 编译、链接、字体、框架及测试数据隔离检查。保留 MPVolumeView.showsRouteButton 弃用与无 AppIntents 依赖的元数据提示。此后的提交只涉及 Windows 离线检查、安装页工具、文档及证据，应用与云端工作流未改动。
+
+用 `python -X utf8 Scripts/check_captures.py docs/Evidence/52666304631` [独立读取 13 张原图](Evidence/52666304631/captures.log)。AVI 暂停在 [3.133 秒](Evidence/52666304631/avi-paused.png)，前进到 [13.117 秒](Evidence/52666304631/avi-forward.png)，后退到 [3.117 秒](Evidence/52666304631/avi-back.png)，拖动并等待四秒后为 [20.200 秒](Evidence/52666304631/avi-scrub.png)，继续播放到 [26.733 秒](Evidence/52666304631/avi-resumed.png)。五次画面与界面读秒相符，前三张显示双语，后两张无对白。暂停三秒后跳回旧读数的问题已修复。
+
+|格式|首条双语截图（秒）|问句截图（秒）|
+|---|---|---|
+|MP4|[1.883](Evidence/52666304631/mp4-intro.png)|[29.267](Evidence/52666304631/mp4-29.png)|
+|MOV|[1.600](Evidence/52666304631/mov-intro.png)|[29.983](Evidence/52666304631/mov-29.png)|
+|MKV|[2.200](Evidence/52666304631/mkv-intro.png)|[29.583](Evidence/52666304631/mkv-29.png)|
+|AVI|[1.667](Evidence/52666304631/avi-intro.png)|[29.017](Evidence/52666304631/avi-29.png)|
+
+截图数值为取图时刻。正常播放的字幕出现与消失误差见末节的独立录屏。
+
+## 逐项验收
+
 |编号|委托项及复现|实现与证据入口|结果和范围|
 |---|---|---|---|
 |R01|§1 检查环境、原文一致、目录规范、版本与许可|AGENTS.md、docs、Dependencies.lock.json、Scripts/check.ps1|通过 · Windows 日志、原文 SHA256、依赖校验|
@@ -34,7 +51,7 @@
 |MP4 H.264 AAC|AVPlayer|未实听|通过|通过，含 29 秒精确跳转|0.5× 和 2× 播放推进通过，速率精度未测|双语及问句通过|
 |MOV HEVC AAC|AVPlayer|未实听|通过|前进按钮通过|iOS 未验证|双语及问句通过|
 |MKV H.264 AAC|MobileVLCKit 指定兼容路径|未实听|通过|拖动和双击前后跳转通过|iOS 未验证|双语及问句通过|
-|AVI MPEG-4 MP3|MobileVLCKit 自动切换|未实听|通过|前进按钮通过|iOS 未验证|双语及问句通过|
+|AVI MPEG-4 MP3|MobileVLCKit 自动切换|未实听|通过|暂停前后跳转、拖动与恢复播放均通过|iOS 未验证|双语及问句通过|
 
 ## 测试证据与复现细节
 
