@@ -61,11 +61,11 @@ final class PlayerFlow: XCTestCase {
             capture("ui.reference")
         }
         // Let all four fixtures play through the entire blank interval (15.0–29.0 s).
-        // Pause quietly through the first half of the blank gap so accessibility queries
+        // Pause quietly through most of the blank gap so accessibility queries
         // don't churn the decoder, then use waitForExistence (existsNoRetry) for cue 2.
         XCTAssertTrue(caption.waitForNonExistence(timeout: 28))
-        Thread.sleep(forTimeInterval: 7)
-        XCTAssertTrue(later.waitForExistence(timeout: 40))
+        Thread.sleep(forTimeInterval: 10.5)
+        XCTAssertTrue(later.waitForExistence(timeout: 36))
         capture(name + "-29")
         XCTAssertTrue(caption.waitForNonExistence(timeout: 7))
     }

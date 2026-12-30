@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// Only the decoder without AVKit needs a transport of its own.
 struct CompatiblePlayer<CaptionsMenu: View, PlaybackMenu: View>: View {
@@ -31,6 +32,7 @@ struct CompatiblePlayer<CaptionsMenu: View, PlaybackMenu: View>: View {
     @State private var scrubDelta = 0
     @State private var fillToast: String?
     @State private var fillToastToken = 0
+    @State private var menuGrace = false
 
     private struct IdleKey: Equatable {
         let activity: Int
@@ -39,6 +41,7 @@ struct CompatiblePlayer<CaptionsMenu: View, PlaybackMenu: View>: View {
         let panelOpen: Bool
         let locked: Bool
         let loading: Bool
+        let menuGrace: Bool
     }
 
     private var idleKey: IdleKey {
@@ -48,7 +51,8 @@ struct CompatiblePlayer<CaptionsMenu: View, PlaybackMenu: View>: View {
             keep: keepsControls,
             panelOpen: panelOpen,
             locked: locked,
-            loading: session.phase == .loading
+            loading: session.phase == .loading,
+            menuGrace: menuGrace
         )
     }
 
@@ -71,7 +75,10 @@ struct CompatiblePlayer<CaptionsMenu: View, PlaybackMenu: View>: View {
                     locked: locked,
                     isJumpActive: jumpDelta != 0,
                     jumpDirection: jumpDelta,
-                    tapped: { transportState.toggle() },
+                    tapped: {
+                        menuGrace = false
+                        transportState.toggle()
+                    },
                     tappedWhileLocked: {
                         showLockHint = true
                         lockHintToken += 1
@@ -104,9 +111,18 @@ struct CompatiblePlayer<CaptionsMenu: View, PlaybackMenu: View>: View {
 
                 if showsControls && session.phase != .loading {
                     if immersive && !panelOpen {
-                        topBar
-                            .frame(maxHeight: .infinity, alignment: .top)
-                            .transition(.opacity)
+                        TopBarHost(onTouch: touchTopBar) {
+                            topBar
+                                .foregroundStyle(.white)
+                                .tint(.white)
+                                .environment(\.colorScheme, .dark)
+                        }
+                        .background(
+                            LinearGradient(colors: [.black.opacity(0.72), .clear], startPoint: .top, endPoint: .bottom)
+                                .ignoresSafeArea(edges: [.top, .horizontal])
+                        )
+                        .frame(maxHeight: .infinity, alignment: .top)
+                        .transition(.opacity)
                     }
                     if !adjusting && scrubTarget == nil {
                         transport
@@ -142,12 +158,14 @@ struct CompatiblePlayer<CaptionsMenu: View, PlaybackMenu: View>: View {
         }
         .onChange(of: immersive) { _, active in
             if !active {
+                menuGrace = false
                 locked = false
                 showLockHint = false
             }
         }
         .onChange(of: panelOpen) { _, open in
             if open {
+                menuGrace = false
                 locked = false
                 showLockHint = false
             }
@@ -157,8 +175,12 @@ struct CompatiblePlayer<CaptionsMenu: View, PlaybackMenu: View>: View {
         }
         .task(id: idleKey) {
             guard !keepsControls, !panelOpen, !locked, !idleKey.loading, transportState.visible else { return }
-            do { try await Task.sleep(for: .seconds(4)) } catch { return }
-            if !keepsControls && !panelOpen && !locked && session.phase != .loading { transportState.hide() }
+            let delay = idleKey.menuGrace ? 12 : 4
+            do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+            if !keepsControls && !panelOpen && !locked && session.phase != .loading {
+                menuGrace = false
+                transportState.hide()
+            }
         }
         .task(id: jumpToken) {
             guard jumpDelta != 0 else { return }
@@ -245,15 +267,10 @@ struct CompatiblePlayer<CaptionsMenu: View, PlaybackMenu: View>: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .simultaneousGesture(TapGesture().onEnded { touch() })
         }
         .padding(.horizontal, 12)
         .padding(.top, 8)
         .padding(.bottom, 16)
-        .background(
-            LinearGradient(colors: [.black.opacity(0.72), .clear], startPoint: .top, endPoint: .bottom)
-                .ignoresSafeArea(edges: [.top, .horizontal])
-        )
     }
 
     @ViewBuilder private func lockOverlay(compact: Bool) -> some View {
@@ -285,6 +302,7 @@ struct CompatiblePlayer<CaptionsMenu: View, PlaybackMenu: View>: View {
         } else if showsControls {
             HStack {
                 Button {
+                    menuGrace = false
                     locked = true
                     transportState.hide()
                     showLockHint = true
@@ -407,7 +425,87 @@ struct CompatiblePlayer<CaptionsMenu: View, PlaybackMenu: View>: View {
         }
     }
 
-    private func touch() { transportState.reveal() }
+    private func touch() {
+        menuGrace = false
+        transportState.reveal()
+    }
+
+    private func touchTopBar() {
+        menuGrace = true
+        transportState.reveal()
+    }
+}
+
+private final class TouchObservingView: UIView {
+    var onTouch: (@MainActor () -> Void)?
+    private var lastTouch: CFTimeInterval = 0
+
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        let hit = super.hitTest(point, with: event)
+        if hit != nil, event?.type == .touches {
+            let now = CACurrentMediaTime()
+            if now - lastTouch > 0.15 {
+                lastTouch = now
+                let callback = onTouch
+                Task { @MainActor in callback?() }
+            }
+        }
+        return hit
+    }
+}
+
+private final class TopBarContainerController<Content: View>: UIViewController {
+    let hosting: UIHostingController<Content>
+    var onTouch: (@MainActor () -> Void)? {
+        didSet { (view as? TouchObservingView)?.onTouch = onTouch }
+    }
+
+    init(rootView: Content, onTouch: @escaping @MainActor () -> Void) {
+        self.hosting = UIHostingController(rootView: rootView)
+        self.onTouch = onTouch
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+    override func loadView() {
+        let container = TouchObservingView()
+        container.backgroundColor = .clear
+        container.onTouch = onTouch
+        view = container
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        hosting.view.backgroundColor = .clear
+        hosting.safeAreaRegions = []
+        addChild(hosting)
+        hosting.view.frame = view.bounds
+        hosting.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.addSubview(hosting.view)
+        hosting.didMove(toParent: self)
+    }
+}
+
+private struct TopBarHost<Content: View>: UIViewControllerRepresentable {
+    let onTouch: @MainActor () -> Void
+    @ViewBuilder let content: () -> Content
+
+    func makeUIViewController(context: Context) -> TopBarContainerController<Content> {
+        TopBarContainerController(rootView: content(), onTouch: onTouch)
+    }
+
+    func updateUIViewController(_ controller: TopBarContainerController<Content>, context: Context) {
+        controller.onTouch = onTouch
+        controller.hosting.rootView = content()
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiViewController: TopBarContainerController<Content>, context: Context) -> CGSize? {
+        let width = proposal.width ?? uiViewController.view.bounds.width
+        let target = CGSize(width: width > 0 ? width : 320, height: UIView.layoutFittingExpandedSize.height)
+        let size = uiViewController.hosting.sizeThatFits(in: target)
+        return CGSize(width: proposal.width ?? size.width, height: max(68, size.height))
+    }
 }
 
 @Observable @MainActor private final class TransportVisibility {
