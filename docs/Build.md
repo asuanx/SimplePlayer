@@ -6,7 +6,7 @@ Windows 11 安装 Git、PowerShell 7、Python 3、FFmpeg 和 Swift for Windows�
 
 先核对 GitHub 账户私有仓库 Actions 余量和预算，macOS 分钟与产物存储可能收费，镜像会滚动更新。获授权后将源码推到自己的私有库，禁用公开访问。推送或手动启动模拟器任务，无签名凭据。查看 xcodebuild 输出、测试报告和实际 Xcode 版本。手动签名任务只允许可信默认分支，使用带审核的 ios-signing 环境。不要将 Apple 密码、验证码或签名文件放入代码、聊天或日志。
 
-[GitHub 标准运行器表](https://docs.github.com/en/actions/reference/runners/github-hosted-runners#standard-github-hosted-runners-for-public-repositories) 将 xcode-27 列为标准 macOS。公开仓库在该标签下的计算免费且无每月累计时长上限。[单个托管任务仍限制六小时](https://docs.github.com/en/actions/reference/limits)，大型运行器和额外存储有[独立计费规则](https://docs.github.com/en/billing/concepts/product-billing/github-actions)。公开会使[提交历史、构建记录及日志对外可见](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/managing-repository-settings/setting-repository-visibility)，无法收回已复制的内容。当前模拟器和签名工作流均限定私有仓库。未经本人明确同意不得切换可见性。
+[GitHub 标准运行器表](https://docs.github.com/en/actions/reference/runners/github-hosted-runners#standard-github-hosted-runners-for-public-repositories) 将 xcode-27 列为标准 macOS。公开仓库在该标签下的计算免费且无每月累计时长上限。[单个托管任务仍限制六小时](https://docs.github.com/en/actions/reference/limits)，大型运行器和额外存储有[独立计费规则](https://docs.github.com/en/billing/concepts/product-billing/github-actions)。公开会使[提交历史、构建记录及日志对外可见](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/managing-repository-settings/setting-repository-visibility)，无法收回已复制的内容。经仓库所有者明确同意切换为公开仓库后，无签名的模拟器和无签名 IPA 工作流允许在公开仓库运行；带签名凭据的 Ad Hoc 工作流仍限定私有仓库。
 
 ### 小屏和辅助功能
 
@@ -64,6 +64,8 @@ pwsh -File Scripts/stress-check.ps1
 ## 其他渠道
 
 TestFlight 使用 App Store Connect 应用记录和分发签名，在获授权的 Mac 用 Xcode Archive → Distribute App → App Store Connect 上传，完成合规问题，测试页新建外部组、提交 Beta 审核、邮件邀请，朋友在 TestFlight 安装。每个构建最长 90 天，提前提高构建号上传并给组开放更新，不提交公开 App Store 发布。免费个人账号仅用连接真机的 Mac，Xcode 加账号选 Personal Team、自动签名、唯一 ID、打开开发者模式后 Run，描述文件约 7 天后需重签。
+
+在无 Mac 的 Windows 环境使用免费个人账号自测时，可手动触发 Unsigned IPA export 工作流（或在 Mac 运行 bash Scripts/unsigned-ipa.sh），导出不含签名与描述文件的 out/SimplePlayer-unsigned.ipa（产物保留一天）。下载后通过本机侧载工具（如 SideStore）用个人免费 Apple ID 在设备端现场重签安装，同样受 7 天有效期限制。此工作流不涉及签名密钥或自动发布；如在公开仓库向他人分发含 MobileVLCKit 的二进制产物，须同时遵循 docs/Architecture.md 中的 LGPL 2.1 源码与可重链接义务。仅导出无签名 IPA 不代表已在真机安装成功。
 
 参考 [Apple 账号](https://developer.apple.com/help/account/basics/about-your-developer-account/)、[Ad Hoc](https://developer.apple.com/help/account/provisioning-profiles/create-an-ad-hoc-provisioning-profile)、[TestFlight](https://developer.apple.com/testflight/)、[GitHub 签名](https://docs.github.com/en/actions/how-tos/deploy/deploy-to-third-party-platforms/sign-xcode-applications)、[镜像清单](https://github.com/actions/runner-images/blob/main/images/macos/xcode-27-arm64-Readme.md)。
 
