@@ -234,21 +234,45 @@ struct NativeSurface: UIViewControllerRepresentable {
 
     @MainActor final class Coordinator: NSObject, @MainActor AVPlayerViewControllerDelegate {
         let overlay = CaptionOverlay(frame: .zero)
+        weak var session: Session?
         var boundsObservation: NSKeyValueObservation?
         var appliedFill: Bool?
+        private var autoLandscape = false
 
         func playerViewController(_ playerViewController: AVPlayerViewController,
                                   willBeginFullScreenPresentationWithAnimationCoordinator coordinator: UIViewControllerTransitionCoordinator) {
             overlay.controls = 84
+            let shouldRotate = session?.isLandscapeVideo == true && !ScreenOrientation.isLandscape
+            if shouldRotate {
+                autoLandscape = true
+                ScreenOrientation.enterLandscape()
+            }
             coordinator.animate(alongsideTransition: nil) { [weak self] context in
-                if context.isCancelled { self?.overlay.controls = 66 }
+                guard let self else { return }
+                if context.isCancelled {
+                    self.overlay.controls = 66
+                    if self.autoLandscape {
+                        self.autoLandscape = false
+                        ScreenOrientation.restorePortrait()
+                    }
+                } else if self.autoLandscape && !ScreenOrientation.isLandscape {
+                    ScreenOrientation.enterLandscape()
+                }
             }
         }
 
         func playerViewController(_ playerViewController: AVPlayerViewController,
                                   willEndFullScreenPresentationWithAnimationCoordinator coordinator: UIViewControllerTransitionCoordinator) {
+            let restore = autoLandscape
             coordinator.animate(alongsideTransition: nil) { [weak self] context in
-                if !context.isCancelled { self?.overlay.controls = 66 }
+                guard let self else { return }
+                if !context.isCancelled {
+                    self.overlay.controls = 66
+                    if restore {
+                        self.autoLandscape = false
+                        ScreenOrientation.restorePortrait()
+                    }
+                }
             }
         }
     }
@@ -257,6 +281,8 @@ struct NativeSurface: UIViewControllerRepresentable {
 
     func makeUIViewController(context: Context) -> AVPlayerViewController {
         let controller = AVPlayerViewController()
+        context.coordinator.session = session
+        controller.overrideUserInterfaceStyle = .dark
         controller.delegate = context.coordinator
         controller.player = engine.player
         controller.showsPlaybackControls = true
@@ -293,6 +319,7 @@ struct NativeSurface: UIViewControllerRepresentable {
     }
 
     func updateUIViewController(_ controller: AVPlayerViewController, context: Context) {
+        context.coordinator.session = session
         if context.coordinator.appliedFill != session.fill {
             context.coordinator.appliedFill = session.fill
             controller.videoGravity = session.fill ? .resizeAspectFill : .resizeAspect

@@ -16,6 +16,7 @@ struct SoundTrack: Identifiable, Equatable {
     var ended: Bool { get }
     var tracks: [SoundTrack] { get }
     var selected: Int { get }
+    var videoSize: CGSize { get }
     func select(_ id: Int)
     func play()
     func pause()
@@ -33,6 +34,7 @@ extension CMTime {
 
 @MainActor final class NativeEngine: PlaybackEngine {
     let player: AVPlayer
+    let videoSize: CGSize
     private let item: AVPlayerItem
     private var boundary: Any?
     private var tokens: [NSObjectProtocol] = []
@@ -42,7 +44,8 @@ extension CMTime {
     private var lateFailure: Error?
     var wake: (() -> Void)?
 
-    init(asset: AVURLAsset, audio: AVMediaSelectionGroup?, text: AVMediaSelectionGroup?) {
+    init(asset: AVURLAsset, audio: AVMediaSelectionGroup?, text: AVMediaSelectionGroup?, videoSize: CGSize = .zero) {
+        self.videoSize = videoSize
         item = AVPlayerItem(asset: asset)
         player = AVPlayer(playerItem: item)
         player.allowsExternalPlayback = false
@@ -149,6 +152,7 @@ extension CMTime {
     private var lastSize = CGSize.zero
     private var lastVideo = CGSize.zero
     var fittedSize: CGSize? { filling ? nil : lastVideo }
+    var videoSize: CGSize { lastVideo.width > 0 && lastVideo.height > 0 ? lastVideo : player.videoSize }
     var onGeometryChange: (() -> Void)?
 
     init(url: URL) {

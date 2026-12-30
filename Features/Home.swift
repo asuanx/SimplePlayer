@@ -209,6 +209,7 @@ struct Home: View {
                     copies = false
                     picker = nil
                 } else {
+                    ScreenOrientation.resetIfLocked()
                     session.close()
                 }
             }

@@ -90,7 +90,75 @@ struct UnlockView: View {
     }
 }
 
+@MainActor final class AppDelegate: NSObject, UIApplicationDelegate {
+    func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
+        ScreenOrientation.allowed
+    }
+}
+
+@MainActor enum ScreenOrientation {
+    private(set) static var allowed: UIInterfaceOrientationMask = .allButUpsideDown
+    private static var releaseTask: Task<Void, Never>?
+
+    static var isLockedLandscape: Bool { allowed == .landscape }
+
+    static var isLandscape: Bool {
+        guard let scene = activeScene else { return false }
+        if #available(iOS 26.0, *) {
+            return scene.effectiveGeometry.interfaceOrientation.isLandscape
+        }
+        return scene.interfaceOrientation.isLandscape
+    }
+
+    private static var activeScene: UIWindowScene? {
+        UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .first(where: { $0.activationState == .foregroundActive })
+            ?? UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .first
+    }
+
+    private static func notifySupportedOrientations(in scene: UIWindowScene) {
+        for window in scene.windows {
+            var current = window.rootViewController
+            while let controller = current {
+                controller.setNeedsUpdateOfSupportedInterfaceOrientations()
+                current = controller.presentedViewController
+            }
+        }
+    }
+
+    static func enterLandscape() {
+        releaseTask?.cancel()
+        releaseTask = nil
+        allowed = .landscape
+        guard let scene = activeScene else { return }
+        notifySupportedOrientations(in: scene)
+        scene.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeRight)) { _ in }
+    }
+
+    static func restorePortrait() {
+        releaseTask?.cancel()
+        allowed = .portrait
+        guard let scene = activeScene else { return }
+        notifySupportedOrientations(in: scene)
+        scene.requestGeometryUpdate(.iOS(interfaceOrientations: .portrait)) { _ in }
+        releaseTask = Task { @MainActor in
+            do { try await Task.sleep(for: .milliseconds(350)) } catch { return }
+            guard !Task.isCancelled, allowed == .portrait else { return }
+            allowed = .allButUpsideDown
+            if let current = activeScene { notifySupportedOrientations(in: current) }
+        }
+    }
+
+    static func resetIfLocked() {
+        if allowed == .landscape { restorePortrait() }
+    }
+}
+
 @main @MainActor struct SimplePlayerApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @Environment(\.scenePhase) private var scene
     @State private var prefs: Preferences
     @State private var library: Library

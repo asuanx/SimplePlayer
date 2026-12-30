@@ -71,6 +71,10 @@ import Observation
     var offset: Int { entry?.offset ?? 0 }
     var firstTime: Int { PlaybackRules.firstCaptionTime(cues: timeline?.cues ?? [], offset: offset) }
     var playing: Bool { phase == .playing }
+    var isLandscapeVideo: Bool {
+        guard let size = engine?.videoSize else { return false }
+        return PlaybackRules.isLandscape(width: Double(size.width), height: Double(size.height))
+    }
     var canRetry: Bool { lastOpen != nil }
     var selectedTrackName: String? { tracks.first(where: { $0.id == selected })?.name }
     var sleepMenuLabel: String {
@@ -128,6 +132,10 @@ import Observation
                 guard try await asset.load(.isPlayable) else { throw Failure.format }
                 let video = try await asset.loadTracks(withMediaType: .video)
                 guard let first = video.first, try await first.load(.isPlayable) else { throw Failure.format }
+                let rawSize = (try? await first.load(.naturalSize)) ?? .zero
+                let transform = (try? await first.load(.preferredTransform)) ?? .identity
+                let transformed = CGRect(origin: .zero, size: rawSize).applying(transform)
+                let displaySize = CGSize(width: abs(transformed.width), height: abs(transformed.height))
                 let audio = try await asset.loadTracks(withMediaType: .audio)
                 if !audio.isEmpty {
                     var audible = false
@@ -138,7 +146,7 @@ import Observation
                 let text = try? await asset.loadMediaSelectionGroup(for: .legible)
                 guard self.generation == key, !Task.isCancelled else { return }
                 self.silent = audio.isEmpty
-                let native = NativeEngine(asset: asset, audio: sound, text: text)
+                let native = NativeEngine(asset: asset, audio: sound, text: text, videoSize: displaySize)
                 native.wake = { [weak self] in self?.tick(jump: true) }
                 self.install(native)
             } catch {

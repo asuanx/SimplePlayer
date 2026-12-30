@@ -88,6 +88,7 @@ struct CompatibleSurface: UIViewRepresentable {
 
     func makeUIView(context: Context) -> UIView {
         let host = UIControl()
+        host.overrideUserInterfaceStyle = .dark
         host.isAccessibilityElement = false
         host.accessibilityIdentifier = "compatVideo"
         host.isUserInteractionEnabled = true

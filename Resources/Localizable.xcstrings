@@ -1288,6 +1288,17 @@
         }
       }
     },
+    "横屏观看": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "横屏观看"
+          }
+        }
+      }
+    },
     "正在打开…": {
       "extractionState": "manual",
       "localizations": {
@@ -1427,6 +1438,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "移除"
+          }
+        }
+      }
+    },
+    "竖屏观看": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "竖屏观看"
           }
         }
       }

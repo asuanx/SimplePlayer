@@ -100,6 +100,9 @@ struct PlaybackRules {
     static func canShowCaptions(hasEngine: Bool, pendingStart: Bool, loading: Bool) -> Bool {
         hasEngine && !pendingStart && !loading
     }
+    static func isLandscape(width: Double, height: Double) -> Bool {
+        width.isFinite && height.isFinite && width > 0 && height > 0 && width > height
+    }
 
     static func seek(_ requested: Int, duration: Int) -> Int {
         max(0, duration > 0 ? min(duration, requested) : requested)

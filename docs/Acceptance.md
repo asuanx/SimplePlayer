@@ -6,7 +6,7 @@
 
 `6074f9a` 云端复测（[52715222812](https://github.com/asuanx/SimplePlayer/actions/runs/52715222812)）17 项核心与集成测试和无签名 Release 编译通过，`avi-intro` 首帧及 AVI 五步暂停定位校验恢复正常；但 `testNativeFullscreen` 因退出按钮在枚举控件耗时期间自动隐藏而失败并引发测试器重启，`testSubtitlePickerCancellation` 因远程文件选择器挂载慢未出现 `TabBar` 失败，`testPausedAVIAdjustmentJumps` 首次打开「更多」菜单触发两次 60 秒动画等待超时，`mp4-intro` 在 `NativeEngine` 加载期间提前发布了字幕。
 
-已将加载期字幕抑制扩展至原生与兼容双引擎（`PlaybackRules.canShowCaptions`），合并重复冷启动用例将 UI 测试从 18 项精简为 12 项（保留全部断言、截图及 `display-check.sh`、`capture.py` 钩子），改为按屏幕坐标点击自动隐藏的浮层按钮、在暂停 AVI 上直接测画面 ±10 秒（弹层 ±10 秒移入 `testPortraitScenery`）、文件选取取消兼容 `表单控制柄` 下拉关闭。Windows `Scripts/check.ps1` 1,642 项核心断言、语法、资源、脚本与工作流检查通过；iOS 模拟器编译、界面回归、耗时与截图待云端或 Mac 复跑验证。
+已将加载期字幕抑制扩展至原生与兼容双引擎（`PlaybackRules.canShowCaptions`），合并重复冷启动用例将 UI 测试从 18 项精简为 12 项（保留全部断言、截图及 `display-check.sh`、`capture.py` 钩子），改为按屏幕坐标点击自动隐藏的浮层按钮、在暂停 AVI 上直接测画面 ±10 秒（弹层 ±10 秒移入 `testPortraitScenery`）、文件选取取消兼容 `表单控制柄` 下拉关闭；另新增横屏视频全屏自动横屏与菜单手动横竖屏切换（通过 `UIWindowScene.requestGeometryUpdate` 兼容系统竖排方向锁定），并将播放页深色外观限定在局部环境与导航栏/弹层内以消除返回浅色首页时的暗色闪烁。Windows `Scripts/check.ps1` 1,646 项核心断言、语法、资源、脚本与工作流检查通过；iOS 模拟器编译、界面回归、真机横屏锁定与返回配色待复跑验证。
 
 ## 2026-12-30 iOS 复测
 
