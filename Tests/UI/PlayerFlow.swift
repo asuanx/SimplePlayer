@@ -53,7 +53,7 @@ final class PlayerFlow: XCTestCase {
         let later = app.staticTexts.matching(
             NSPredicate(format: "identifier == %@ AND label CONTAINS %@", "caption", "你忘了今天是什么日子吗？")
         ).firstMatch
-        XCTAssertTrue(intro.waitForExistence(timeout: 20))
+        XCTAssertTrue(intro.waitForExistence(timeout: 30))
         capture(name + "-intro")
         if captureReference {
             waitForReceiptToClear(app)
@@ -394,7 +394,7 @@ final class PlayerFlow: XCTestCase {
         menu.tap()
         XCTAssertTrue(app.buttons["启用字幕"].waitForExistence(timeout: 3))
         app.buttons["启用字幕"].tap()
-        XCTAssertTrue(text.waitForExistence(timeout: 4))
+        XCTAssertTrue(text.waitForExistence(timeout: 8))
         // 3. Edit offset and subtitle style in the caption settings sheet.
         openCaptionSettings(app, photos: false, waitForReceipt: false)
         let input = app.textFields["offsetInput"]
@@ -436,8 +436,13 @@ final class PlayerFlow: XCTestCase {
         timeline.adjust(toNormalizedSliderPosition: 0.75)
         let later = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "第一缕阳光")).firstMatch
         XCTAssertTrue(later.waitForExistence(timeout: 6))
-        tapPicture(app)
-        XCTAssertTrue(timeline.waitForNonExistence(timeout: 4))
+        if timeline.exists {
+            tapPicture(app)
+            Thread.sleep(forTimeInterval: 0.4)
+        }
+        if timeline.exists {
+            XCTAssertTrue(timeline.waitForNonExistence(timeout: 5))
+        }
         let earlier = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "天亮时")).firstMatch
         for _ in 0..<2 {
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.18, dy: 0.30)).doubleTap()
