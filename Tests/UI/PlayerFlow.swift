@@ -197,7 +197,7 @@ final class PlayerFlow: XCTestCase {
         let input = app.textFields["offsetInput"]
         XCTAssertTrue(input.waitForExistence(timeout: 5))
         input.tap()
-        input.typeText(XCUIKeyboardKey.delete.rawValue + "-1000")
+        input.typeText("-1000")
         app.buttons["应用偏移"].tap()
         XCTAssertEqual(input.value as? String, "-1000")
         app.buttons["归零"].tap()

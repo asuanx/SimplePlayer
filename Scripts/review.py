@@ -107,9 +107,10 @@ def build(folder, movie, output):
     if movie:
         if movie.name != "portrait-session.mp4" or not 0 < movie.stat().st_size <= 32 * 1024 ** 2:
             raise ValueError("Expected the CI portrait capture")
+        poster = as_data(folder / "portrait.png", "image/png")
         block("movie", "操作录屏", "从打开视频到调节播放",
-              "iPhone 17 模拟器实录。测试脚本实际点按字幕菜单、同步和样式、播放调节。湖面是原创静帧编码的静音测试片，双语文字由播放器读取外挂 SRT。",
-              f'<video controls playsinline preload="metadata" aria-label="播放操作录屏" src="{as_data(movie, "video/mp4")}"></video>')
+              "录屏从模拟器启动测试程序开始。程序自动载入静音测试片和独立 SRT，测试脚本点按字幕菜单、同步和样式、播放调节。湖面来自原创静帧。",
+              f'<video controls playsinline preload="metadata" aria-label="播放操作录屏" poster="{poster}" src="{as_data(movie, "video/mp4")}"></video>')
     block("controls", "播放控制", "轻点画面，显示控制",
           "MP4 由系统 AVKit 控制。MKV 兼容播放使用原生按钮和滑块。横片竖看时，完整保留宽高比，字幕优先使用下方黑边。",
           gallery([("wide", "观看中"), ("native-controls", "MP4 · 系统控制"), ("compat-controls", "MKV · 兼容控制")]))

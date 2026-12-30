@@ -84,6 +84,14 @@ struct Timeline {
     }
 }
 
+func captionOffset(from text: String) -> Int? {
+    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    let normalized = (trimmed.applyingTransform(.fullwidthToHalfwidth, reverse: false) ?? trimmed)
+        .replacingOccurrences(of: "−", with: "-")
+    guard let value = Int(normalized), (-86400000...86400000).contains(value) else { return nil }
+    return value
+}
+
 func playbackTime(_ ms: Int) -> String {
     let seconds = max(0, ms) / 1000
     if seconds >= 3600 { return timestamp(ms) }

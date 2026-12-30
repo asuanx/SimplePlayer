@@ -171,10 +171,17 @@ struct CaptionSettings: View {
                     Stepper("偏移 \(session.offset) 毫秒", value: Binding(get: { session.offset }, set: session.setOffset),
                             in: -86400000...86400000, step: 100)
                     LabeledContent("手动输入") {
-                        TextField("毫秒", text: $input)
+                        TextField("毫秒", text: $input, prompt: Text("0"))
                             .accessibilityIdentifier("offsetInput")
                             .focused($editingOffset)
+                            .onChange(of: editingOffset) { _, editing in
+                                // The caret can land to the left of a right-aligned
+                                // zero. Don't let that zero multiply new input by ten.
+                                if editing && input == "0" { input = "" }
+                                if !editing && input.isEmpty { input = String(session.offset) }
+                            }
                             .keyboardType(.numbersAndPunctuation)
+                            .autocorrectionDisabled()
                             .multilineTextAlignment(.trailing)
                             .monospacedDigit()
                             .accessibilityLabel("输入偏移毫秒，可带正负号")
@@ -209,11 +216,17 @@ struct CaptionSettings: View {
         }
     }
     private func apply() {
-        guard let n = Int(input.trimmingCharacters(in: .whitespaces)), (-86400000...86400000).contains(n) else {
+        if input.isEmpty && session.offset == 0 {
+            editingOffset = false
+            input = "0"
+            return
+        }
+        guard let n = captionOffset(from: input) else {
             invalid = true
             return
         }
         editingOffset = false
+        input = String(n)
         session.setOffset(n)
     }
 }
