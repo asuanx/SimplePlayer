@@ -457,7 +457,7 @@ final class PlayerFlow: XCTestCase {
         // Return near the start so fullscreen playback remains inside the first cue.
         ensureCompatibleControls(app).adjust(toNormalizedSliderPosition: 0.05)
         XCTAssertTrue(earlier.waitForExistence(timeout: 6))
-        _ = ensureCompatibleControls(app)
+        _ = revealFreshCompatibleControls(app)
         app.buttons["compatFullscreen"].tap()
         XCUIDevice.shared.orientation = .landscapeRight
         try await waitForOrientation(app, landscape: true)
@@ -523,7 +523,7 @@ final class PlayerFlow: XCTestCase {
         try await waitForOrientation(app, landscape: false)
         XCTAssertTrue(app.buttons["captionsMenu"].waitForExistence(timeout: 5))
         // Re-enter landscape fullscreen, return directly to Home, and verify the app restores portrait on its own.
-        _ = ensureCompatibleControls(app)
+        _ = revealFreshCompatibleControls(app)
         if !full.exists { XCTAssertTrue(full.waitForExistence(timeout: 4)) }
         full.tap()
         XCUIDevice.shared.orientation = .landscapeRight
