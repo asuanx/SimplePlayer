@@ -46,24 +46,24 @@ final class PlayerFlow: XCTestCase {
 
     @MainActor private func exercise(_ name: String, force: Bool = false, captureReference: Bool = false) {
         let app = launch(name, force: force)
-        let first = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "中文字幕测试")).firstMatch
-        XCTAssertTrue(first.waitForExistence(timeout: 20))
-        XCTAssertTrue(first.label.contains("TEST 123"))
+        let caption = app.staticTexts["caption"]
+        XCTAssertTrue(caption.waitForExistence(timeout: 20))
+        let introLabel = caption.label
+        XCTAssertTrue(introLabel.contains("中文字幕测试"))
+        XCTAssertTrue(introLabel.contains("TEST 123"))
         capture(name + "-intro")
         if captureReference {
             waitForReceiptToClear(app)
-            XCTAssertTrue(first.exists && first.label.contains("TEST 123"))
+            XCTAssertTrue(caption.exists && caption.label.contains("TEST 123"))
             capture("ui.reference")
         }
         // Let all four fixtures play through the entire blank interval.
-        // A slow XCTest wait for a menu must not skip the short second cue.
-        XCTAssertTrue(first.waitForNonExistence(timeout: 28))
-        XCTAssertFalse(app.staticTexts["caption"].exists)
-        let later = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "你忘了今天是什么日子吗？")).firstMatch
-        XCTAssertTrue(later.waitForExistence(timeout: 48))
+        // Querying by identifier avoids costly full-tree predicate scans during software HEVC decode.
+        XCTAssertTrue(caption.waitForNonExistence(timeout: 28))
+        XCTAssertTrue(caption.waitForExistence(timeout: 48))
+        XCTAssertTrue(caption.label.contains("你忘了今天是什么日子吗？"))
         capture(name + "-29")
-        XCTAssertTrue(later.waitForNonExistence(timeout: 7))
-        XCTAssertFalse(app.staticTexts["caption"].exists)
+        XCTAssertTrue(caption.waitForNonExistence(timeout: 7))
     }
 
     @MainActor private func ensureCompatibleControls(_ app: XCUIApplication) -> XCUIElement {

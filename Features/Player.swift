@@ -329,6 +329,9 @@ struct Player: View {
                 Button { picker = .allText } label: {
                     Label("显示所有文件", systemImage: "doc")
                 }
+                Button { panel = .captions } label: {
+                    Label("同步和样式", systemImage: "slider.horizontal.3")
+                }
             }
             if let ref = session.entry?.subtitle {
                 Section {
@@ -339,14 +342,6 @@ struct Player: View {
                     if session.active.isEmpty && session.timeline != nil {
                         Button { session.jumpToFirstCaption() } label: {
                             Label("跳到首条", systemImage: "backward.end")
-                        }
-                    }
-                    if session.enabled && session.timeline != nil {
-                        Button { session.jumpToPreviousCaption() } label: {
-                            Label("上一句字幕", systemImage: "chevron.backward.to.line")
-                        }
-                        Button { session.jumpToNextCaption() } label: {
-                            Label("下一句字幕", systemImage: "chevron.forward.to.line")
                         }
                     }
                     if session.isRepeatingCue || session.currentRepeatRange != nil {
@@ -364,13 +359,18 @@ struct Player: View {
                             Label("显示方式 · \(session.prefs.style.mode.rawValue)", systemImage: "text.bubble")
                         }
                     }
+                    if session.enabled && session.timeline != nil {
+                        Button { session.jumpToPreviousCaption() } label: {
+                            Label("上一句字幕", systemImage: "chevron.backward.to.line")
+                        }
+                        Button { session.jumpToNextCaption() } label: {
+                            Label("下一句字幕", systemImage: "chevron.forward.to.line")
+                        }
+                    }
                     Button { session.loadText(ref: ref, choose: true) } label: {
                         Label("重新选择编码", systemImage: "character.book.closed")
                     }
                 } header: { Text(ref.name) }
-            }
-            Button { panel = .captions } label: {
-                Label("同步和样式", systemImage: "slider.horizontal.3")
             }
         } label: {
             Label("字幕", systemImage: session.enabled ? "captions.bubble.fill" : "captions.bubble")
