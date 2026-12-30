@@ -359,6 +359,12 @@ final class PlayerFlow: XCTestCase {
         XCTAssertTrue(text.waitForExistence(timeout: 8))
         XCTAssertTrue(text.label.contains("天亮时") || text.label.contains("第一缕阳光"))
         // 2. Toggle subtitles off and restore.
+        // Restart to 0 s so the 22.5 s first cue stays active across both menu interactions.
+        app.buttons["playbackMenu"].tap()
+        let restartForToggle = app.buttons["从头播放"]
+        XCTAssertTrue(restartForToggle.waitForExistence(timeout: 4))
+        restartForToggle.tap()
+        XCTAssertTrue(text.waitForExistence(timeout: 6))
         menu.tap()
         XCTAssertTrue(app.buttons["关闭字幕"].waitForExistence(timeout: 3))
         app.buttons["关闭字幕"].tap()

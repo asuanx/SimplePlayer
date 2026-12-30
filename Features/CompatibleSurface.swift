@@ -34,9 +34,10 @@ struct CompatibleSurface: UIViewRepresentable {
         private var scrubStart = 0
         private var scrubTarget = 0
         private var pinchHandled = false
+        private var pendingSingleTap: Task<Void, Never>?
+        private var lastDoubleTap = Date.distantPast
         var boostedByGesture = false
 
-        private lazy var singleTap = UITapGestureRecognizer(target: self, action: #selector(handleSingleTap(_:)))
         private lazy var doubleTap = UITapGestureRecognizer(target: self, action: #selector(handleDoubleTap(_:)))
         private lazy var longPress = UILongPressGestureRecognizer(target: self, action: #selector(handleLongPress(_:)))
         private lazy var pan = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
@@ -44,14 +45,16 @@ struct CompatibleSurface: UIViewRepresentable {
 
         init(_ owner: CompatibleSurface) { self.owner = owner }
 
-        func install(on host: UIView) {
-            singleTap.numberOfTapsRequired = 1
-            doubleTap.numberOfTapsRequired = 2
-            doubleTap.delegate = self
-            // Prevent the first tap of a double-tap from flashing controls.
-            singleTap.require(toFail: doubleTap)
+        func install(on host: UIControl) {
+            // Use UIControl.touchUpInside for reliable tap delivery inside SwiftUI on iOS 17–27,
+            // paired with a short cancelable deferral so double-tap never flashes controls.
+            host.addTarget(self, action: #selector(handleTouchUp(_:forEvent:)), for: .touchUpInside)
 
-            longPress.minimumPressDuration = 0.35
+            doubleTap.numberOfTapsRequired = 2
+            doubleTap.delaysTouchesEnded = true
+            doubleTap.delegate = self
+
+            longPress.minimumPressDuration = 0.40
             longPress.allowableMovement = 20
             longPress.delegate = self
 
@@ -60,21 +63,26 @@ struct CompatibleSurface: UIViewRepresentable {
 
             pinch.delegate = self
 
-            for recognizer in [singleTap, doubleTap, longPress, pan, pinch] {
+            for recognizer in [doubleTap, longPress, pan, pinch] {
                 host.addGestureRecognizer(recognizer)
             }
             updateGestures()
         }
 
+        func cancelPendingTap() {
+            pendingSingleTap?.cancel()
+            pendingSingleTap = nil
+        }
+
         func updateGestures() {
             let interactive = !owner.locked && !owner.panelOpen
             let enhanced = owner.session.prefs.gestures && interactive
-            singleTap.isEnabled = true
             doubleTap.isEnabled = enhanced
             longPress.isEnabled = enhanced
             pan.isEnabled = interactive && (owner.session.prefs.gestures || owner.immersive)
             pinch.isEnabled = enhanced
             if !interactive {
+                cancelPendingTap()
                 cancelPan()
                 if boostedByGesture {
                     boostedByGesture = false
@@ -85,8 +93,10 @@ struct CompatibleSurface: UIViewRepresentable {
             }
         }
 
-        @objc private func handleSingleTap(_ gesture: UITapGestureRecognizer) {
-            guard !owner.session.isSpeedBoosted else { return }
+        @objc private func handleTouchUp(_ sender: UIControl, forEvent event: UIEvent) {
+            cancelPendingTap()
+            guard !owner.session.isSpeedBoosted,
+                  Date().timeIntervalSince(lastDoubleTap) > 0.08 else { return }
             if owner.panelOpen {
                 owner.tappedWhilePanelOpen()
                 return
@@ -96,8 +106,10 @@ struct CompatibleSurface: UIViewRepresentable {
                 return
             }
             // During active jump HUD, tapping the same side stacks another skip immediately.
-            if owner.isJumpActive, owner.session.prefs.gestures, let host = gesture.view, host.bounds.width > 0 {
-                let ratio = gesture.location(in: host).x / host.bounds.width
+            if owner.isJumpActive, owner.session.prefs.gestures,
+               sender.bounds.width > 0,
+               let touch = event.allTouches?.first {
+                let ratio = touch.location(in: sender).x / sender.bounds.width
                 if ratio < 0.35 && owner.jumpDirection < 0 {
                     performSkip(forward: false)
                     return
@@ -107,10 +119,22 @@ struct CompatibleSurface: UIViewRepresentable {
                     return
                 }
             }
-            owner.tapped()
+            guard doubleTap.isEnabled else {
+                owner.tapped()
+                return
+            }
+            pendingSingleTap = Task { @MainActor [weak self] in
+                do { try await Task.sleep(for: .milliseconds(320)) } catch { return }
+                guard let self, !Task.isCancelled else { return }
+                self.pendingSingleTap = nil
+                guard !self.owner.locked, !self.owner.panelOpen, !self.owner.session.isSpeedBoosted else { return }
+                self.owner.tapped()
+            }
         }
 
         @objc private func handleDoubleTap(_ gesture: UITapGestureRecognizer) {
+            cancelPendingTap()
+            lastDoubleTap = Date()
             guard !owner.locked, !owner.panelOpen, !owner.session.isSpeedBoosted,
                   let host = gesture.view, host.bounds.width > 0 else { return }
             let ratio = gesture.location(in: host).x / host.bounds.width
@@ -136,6 +160,7 @@ struct CompatibleSurface: UIViewRepresentable {
         @objc private func handleLongPress(_ gesture: UILongPressGestureRecognizer) {
             switch gesture.state {
             case .began:
+                cancelPendingTap()
                 guard !owner.locked, !owner.panelOpen, owner.session.playing,
                       owner.session.engine === owner.engine else { return }
                 owner.session.beginSpeedBoost()
@@ -213,6 +238,7 @@ struct CompatibleSurface: UIViewRepresentable {
             let translation = gesture.translation(in: host)
             switch gesture.state {
             case .began:
+                cancelPendingTap()
                 let mode = pendingPanMode
                 pendingPanMode = nil
                 switch mode {
@@ -284,6 +310,7 @@ struct CompatibleSurface: UIViewRepresentable {
             }
             switch gesture.state {
             case .began:
+                cancelPendingTap()
                 pinchHandled = false
             case .changed:
                 guard !pinchHandled else { return }
@@ -309,7 +336,7 @@ struct CompatibleSurface: UIViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     func makeUIView(context: Context) -> UIView {
-        let host = UIView()
+        let host = UIControl()
         host.overrideUserInterfaceStyle = .dark
         host.isAccessibilityElement = false
         host.accessibilityIdentifier = "compatVideo"
@@ -342,6 +369,7 @@ struct CompatibleSurface: UIViewRepresentable {
     }
 
     static func dismantleUIView(_ host: UIView, coordinator: Coordinator) {
+        coordinator.cancelPendingTap()
         coordinator.cancelPan()
         if coordinator.boostedByGesture {
             coordinator.boostedByGesture = false
