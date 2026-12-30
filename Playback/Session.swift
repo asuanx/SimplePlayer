@@ -561,7 +561,9 @@ import Observation
     }
 
     private func refreshCaptions() {
-        if engine == nil || (engine is CompatibleEngine && startPosition != nil) {
+        guard PlaybackRules.canShowCaptions(hasEngine: engine != nil,
+                                            pendingStart: startPosition != nil,
+                                            loading: phase == .loading) else {
             if !active.isEmpty { active = [] }
             return
         }

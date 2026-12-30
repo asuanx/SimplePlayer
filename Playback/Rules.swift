@@ -97,6 +97,9 @@ struct PlaybackRules {
     static func hasFirstPicture(displayed: Int, decoded: Int, mediaTime: Int) -> Bool {
         displayed > 0 || (decoded == 0 && mediaTime > 0)
     }
+    static func canShowCaptions(hasEngine: Bool, pendingStart: Bool, loading: Bool) -> Bool {
+        hasEngine && !pendingStart && !loading
+    }
 
     static func seek(_ requested: Int, duration: Int) -> Int {
         max(0, duration > 0 ? min(duration, requested) : requested)

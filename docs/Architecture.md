@@ -15,7 +15,7 @@
 
 ## 显示与布局
 
-兼容引擎在渲染视图挂入窗口且尺寸有效后才启动。首次播放和重播都检查视频输出、画面尺寸与 VLCKit 的 displayedPictures。统计不可用时用媒体时间推进兜底。等待首帧期间保留加载状态，暂不发布当前字幕，暂停可撤销尚未启动的请求。
+兼容引擎在渲染视图挂入窗口且尺寸有效后才启动。首次播放和重播都检查视频输出、画面尺寸与 VLCKit 的 displayedPictures。统计不可用时用媒体时间推进兜底。两条解码路径在等待首帧或处于加载状态期间均暂不发布当前字幕，暂停可撤销尚未启动的请求。
 
 NativeSurface 在创建时向 AVPlayerViewController.contentOverlayView 添加不可交互的 CaptionOverlay。KVO 订阅公开的 videoBounds，随 representable 销毁解除。CompatibleSurface 使用解码器的 videoSize、画面尺寸和填充状态驱动同一个排版器。两者在尺寸变化时重新布局，字幕文本和样式不变时不再逐帧排版。CaptionLayout 是与 UIKit 无关的几何计算，Windows 和 XCTest 使用相同代码和输入矩阵。字幕通过 UILabel 的真实换行高度在可用空间内二分查找，精度为半点。按字幕、宽度、可用高度和字号环境更新，正常大小不触发反复探测。
 

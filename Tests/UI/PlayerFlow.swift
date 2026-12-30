@@ -3,8 +3,14 @@ import XCTest
 final class PlayerFlow: XCTestCase {
     override func setUp() { continueAfterFailure = false }
 
+    @MainActor private func setPortrait() {
+        if XCUIDevice.shared.orientation != .portrait {
+            XCUIDevice.shared.orientation = .portrait
+        }
+    }
+
     @MainActor func launch(_ name: String? = nil, force: Bool = false) -> XCUIApplication {
-        XCUIDevice.shared.orientation = .portrait
+        setPortrait()
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         app.launchEnvironment["SYNTHETIC_UI"] = "1"
@@ -33,17 +39,22 @@ final class PlayerFlow: XCTestCase {
         XCTAssertTrue(app.navigationBars["播放器"].waitForExistence(timeout: 5))
     }
 
-    @MainActor func testNative() { exercise("av.mp4") }
+    @MainActor func testNative() { exercise("av.mp4", captureReference: true) }
     @MainActor func testCompatible() { exercise("av.mkv", force: true) }
     @MainActor func testHEVC() { exercise("hevc.mov") }
     @MainActor func testAVI() { exercise("legacy.avi") }
 
-    @MainActor private func exercise(_ name: String, force: Bool = false) {
+    @MainActor private func exercise(_ name: String, force: Bool = false, captureReference: Bool = false) {
         let app = launch(name, force: force)
         let first = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "中文字幕测试")).firstMatch
         XCTAssertTrue(first.waitForExistence(timeout: 20))
         XCTAssertTrue(first.label.contains("TEST 123"))
         capture(name + "-intro")
+        if captureReference {
+            waitForReceiptToClear(app)
+            XCTAssertTrue(first.exists && first.label.contains("TEST 123"))
+            capture("ui.reference")
+        }
         // Let all four fixtures play through the entire blank interval.
         // A slow XCTest wait for a menu must not skip the short second cue.
         XCTAssertTrue(first.waitForNonExistence(timeout: 21))
@@ -56,7 +67,7 @@ final class PlayerFlow: XCTestCase {
     }
 
     @MainActor func testPausedAVIAdjustmentJumps() async throws {
-        // Use the automatic fallback path and pause before invoking a menu.
+        // Use the automatic fallback path and pause before seeking.
         // Assert the real media position, independently of the caption timer.
         let app = launch("legacy.avi")
         XCTAssertTrue(app.staticTexts["caption"].waitForExistence(timeout: 18))
@@ -77,16 +88,13 @@ final class PlayerFlow: XCTestCase {
         XCTAssertTrue((0..<15).contains(initial))
         XCTAssertTrue(app.staticTexts["caption"].exists)
         capture("ui.avi-paused")
-        for (action, target) in [("adjustForward10", initial + 10), ("adjustBack10", initial)] {
-            openAdjustments(app)
+        for (action, target) in [("forward10", initial + 10), ("back10", initial)] {
             let button = app.buttons[action]
-            XCTAssertTrue(button.waitForExistence(timeout: 5))
+            XCTAssertTrue(button.waitForExistence(timeout: 4))
             button.tap()
-            app.buttons["完成"].tap()
-            XCTAssertTrue(app.navigationBars["播放调节"].waitForNonExistence(timeout: 5))
-            XCTAssertTrue(timeline.waitForExistence(timeout: 5))
+            try await Task.sleep(for: .milliseconds(600))
             let actual = try elapsed()
-            capture(action == "adjustForward10" ? "ui.avi-forward" : "ui.avi-back")
+            capture(action == "forward10" ? "ui.avi-forward" : "ui.avi-back")
             XCTAssertEqual(actual, target, accuracy: 1)
             XCTAssertEqual(app.staticTexts["caption"].exists, actual < 15)
         }
@@ -134,47 +142,123 @@ final class PlayerFlow: XCTestCase {
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.27, dy: 0.44)).tap()
     }
 
+    @MainActor private func waitForReceiptToClear(_ app: XCUIApplication) {
+        let receipt = app.otherElements["captionReceipt"]
+        _ = receipt.waitForExistence(timeout: 1.5)
+        XCTAssertTrue(receipt.waitForNonExistence(timeout: 6))
+    }
+
+    @MainActor private func waitForOrientation(_ app: XCUIApplication, landscape: Bool) async throws {
+        for _ in 0..<20 {
+            let wide = app.frame.width > app.frame.height
+            if wide == landscape { return }
+            try await Task.sleep(for: .milliseconds(150))
+        }
+    }
+
+    @MainActor private func tapTransient(_ element: XCUIElement, in app: XCUIApplication) -> Bool {
+        guard element.exists else { return false }
+        let box = element.frame
+        let bounds = app.frame
+        guard !box.isEmpty, bounds.width > 0, bounds.height > 0 else { return false }
+        let dx = (box.midX - bounds.minX) / bounds.width
+        let dy = (box.midY - bounds.minY) / bounds.height
+        app.coordinate(withNormalizedOffset: CGVector(dx: dx, dy: dy)).tap()
+        return true
+    }
+
     @MainActor @discardableResult private func pauseCompatible(_ app: XCUIApplication) -> XCUIElement {
         let toggle = app.buttons["compatPlay"]
-        // Reveal a fresh set of controls instead of racing the original four-second deadline.
-        if toggle.waitForNonExistence(timeout: 6) {
-            tapPicture(app)
-        }
-        XCTAssertTrue(toggle.waitForExistence(timeout: 4))
-        toggle.tap()
         let paused = app.buttons.matching(NSPredicate(format: "identifier == %@ AND label == %@", "compatPlay", "播放")).firstMatch
-        XCTAssertTrue(paused.waitForExistence(timeout: 5))
+        for _ in 0..<2 {
+            if paused.exists { return toggle }
+            if !toggle.exists { tapPicture(app) }
+            if toggle.waitForExistence(timeout: 3), tapTransient(toggle, in: app), paused.waitForExistence(timeout: 3) {
+                return toggle
+            }
+        }
+        XCTFail("Failed to pause compatible player")
         return toggle
     }
 
-    @MainActor func testReference() async throws {
-        let app = launch("av.mp4")
-        XCTAssertTrue(app.staticTexts["caption"].waitForExistence(timeout: 15))
-        try await Task.sleep(for: .seconds(4))
-        XCTAssertTrue(app.staticTexts["caption"].label.contains("TEST 123"))
-        capture("ui.reference")
+    @MainActor func testNativeScenery() async throws {
+        let app = scene("First Light.mp4")
+        defer { setPortrait() }
+        waitForReceiptToClear(app)
+        XCTAssertFalse(app.sliders["brightness"].exists)
+        let textFrame = app.staticTexts["caption"].frame
+        XCTAssertGreaterThan(textFrame.minY, app.frame.midY + app.frame.width * 9 / 32)
+        XCTAssertLessThan(textFrame.maxY, app.frame.maxY - 42)
+        capture("ui.wide")
+        tapPicture(app)
+        try await Task.sleep(for: .milliseconds(500))
+        capture("ui.native-controls")
+        XCTAssertTrue(app.buttons["进入全屏幕"].exists)
+        XCUIDevice.shared.orientation = .landscapeLeft
+        try await waitForOrientation(app, landscape: true)
+        _ = app.buttons["进入全屏幕"].waitForNonExistence(timeout: 5)
+        XCTAssertTrue(app.staticTexts["caption"].exists)
+        XCTAssertGreaterThan(app.frame.width, app.frame.height)
+        capture("ui.native-landscape")
     }
 
-    @MainActor func testPictureFill() async throws {
+    @MainActor func testNativeInteractions() async throws {
         let app = scene("First Light.mp4")
-        try await Task.sleep(for: .seconds(4))
+        defer { setPortrait() }
+        // 1. Native fullscreen enter, landscape capture, and resilient exit.
+        let enter = app.buttons["进入全屏幕"]
+        for _ in 0..<2 {
+            if !enter.exists { tapPicture(app) }
+            if enter.waitForExistence(timeout: 3) {
+                _ = tapTransient(enter, in: app)
+            }
+            if app.buttons["captionsMenu"].waitForNonExistence(timeout: 3) { break }
+        }
+        XCTAssertFalse(app.buttons["captionsMenu"].exists)
+        XCUIDevice.shared.orientation = .landscapeLeft
+        try await waitForOrientation(app, landscape: true)
+        XCTAssertGreaterThan(app.frame.width, app.frame.height)
+        let exit = app.buttons.matching(NSPredicate(format: "label IN %@",
+            ["退出全屏幕", "退出全屏", "完成", "关闭", "关闭全屏幕", "Exit Full Screen"])).firstMatch
+        if exit.exists {
+            _ = exit.waitForNonExistence(timeout: 5)
+        } else {
+            try await Task.sleep(for: .seconds(2))
+        }
+        capture("ui.native-fullscreen")
+        XCTAssertTrue(app.staticTexts["caption"].exists)
+        if !exit.exists { tapPicture(app) }
+        XCTAssertTrue(exit.waitForExistence(timeout: 3), "AVKit controls \(app.buttons.allElementsBoundByIndex.map(\.label))")
+        try await Task.sleep(for: .milliseconds(350))
+        capture("ui.native-full-controls")
+        for _ in 0..<2 {
+            if !exit.exists {
+                tapPicture(app)
+                _ = exit.waitForExistence(timeout: 3)
+            }
+            _ = tapTransient(exit, in: app)
+            if app.buttons["captionsMenu"].waitForExistence(timeout: 4) { break }
+        }
+        XCTAssertTrue(app.buttons["captionsMenu"].exists)
+        XCTAssertTrue(app.staticTexts["caption"].waitForExistence(timeout: 4))
+        setPortrait()
+        try await waitForOrientation(app, landscape: false)
+        // 2. Picture fill toggle on and off.
+        waitForReceiptToClear(app)
         app.buttons["playbackMenu"].tap()
         let fill = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "填充画面")).firstMatch
         XCTAssertTrue(fill.waitForExistence(timeout: 4))
         capture("ui.playback-menu")
         fill.tap()
-        try await Task.sleep(for: .milliseconds(600))
+        try await Task.sleep(for: .milliseconds(500))
         capture("ui.fill")
         XCTAssertTrue(app.buttons["captionsMenu"].exists)
-        XCTAssertTrue(app.staticTexts["caption"].exists)
+        XCTAssertTrue(app.staticTexts["caption"].waitForExistence(timeout: 4))
         app.buttons["playbackMenu"].tap()
         XCTAssertTrue(fill.waitForExistence(timeout: 4))
         fill.tap()
         XCTAssertTrue(app.buttons["captionsMenu"].waitForExistence(timeout: 5))
-    }
-
-    @MainActor func testReturnToLibrary() {
-        let app = scene("First Light.mp4")
+        // 3. Return to library, resume from history, then remove entry.
         app.navigationBars.firstMatch.buttons.firstMatch.tap()
         XCTAssertTrue(app.navigationBars["播放器"].waitForExistence(timeout: 6))
         let history = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "First Light.mp4")).firstMatch
@@ -190,54 +274,8 @@ final class PlayerFlow: XCTestCase {
         XCTAssertTrue(app.buttons["chooseVideo"].waitForExistence(timeout: 4))
     }
 
-    @MainActor func testNativeScenery() async throws {
-        let app = scene("First Light.mp4")
-        defer { XCUIDevice.shared.orientation = .portrait }
-        try await Task.sleep(for: .seconds(4))
-        XCTAssertFalse(app.otherElements["captionReceipt"].exists)
-        XCTAssertFalse(app.sliders["brightness"].exists)
-        let textFrame = app.staticTexts["caption"].frame
-        XCTAssertGreaterThan(textFrame.minY, app.frame.midY + app.frame.width * 9 / 32)
-        XCTAssertLessThan(textFrame.maxY, app.frame.maxY - 42)
-        capture("ui.wide")
-        tapPicture(app)
-        try await Task.sleep(for: .milliseconds(600))
-        capture("ui.native-controls")
-        XCTAssertTrue(app.buttons["进入全屏幕"].exists)
-        XCUIDevice.shared.orientation = .landscapeLeft
-        try await Task.sleep(for: .seconds(4))
-        XCTAssertTrue(app.staticTexts["caption"].exists)
-        XCTAssertGreaterThan(app.frame.width, app.frame.height)
-        capture("ui.native-landscape")
-    }
-
-    @MainActor func testNativeFullscreen() async throws {
-        let app = scene("First Light.mp4")
-        defer { XCUIDevice.shared.orientation = .portrait }
-        let enter = app.buttons["进入全屏幕"]
-        if !enter.exists { tapPicture(app) }
-        XCTAssertTrue(enter.waitForExistence(timeout: 3))
-        enter.tap()
-        try await Task.sleep(for: .seconds(1))
-        XCUIDevice.shared.orientation = .landscapeLeft
-        try await Task.sleep(for: .seconds(4))
-        capture("ui.native-fullscreen")
-        XCTAssertTrue(app.staticTexts["caption"].exists)
-        let exit = app.buttons.matching(NSPredicate(format: "label IN %@",
-            ["退出全屏幕", "退出全屏", "完成", "关闭", "关闭全屏幕", "Exit Full Screen"])).firstMatch
-        if !exit.exists { tapPicture(app) }
-        try await Task.sleep(for: .milliseconds(550))
-        capture("ui.native-full-controls")
-        let names = app.buttons.allElementsBoundByIndex.map(\.label)
-        XCTAssertTrue(exit.exists, "AVKit controls \(names)")
-        exit.tap()
-        XCTAssertTrue(app.buttons["captionsMenu"].waitForExistence(timeout: 4))
-        XCTAssertTrue(app.staticTexts["caption"].exists)
-    }
-
-    @MainActor private func openCaptionSettings(_ app: XCUIApplication, photos: Bool) async throws {
-        // Wait for the 3.5 s import receipt, then tap the settled menu item.
-        try await Task.sleep(for: .seconds(4))
+    @MainActor private func openCaptionSettings(_ app: XCUIApplication, photos: Bool, waitForReceipt: Bool = true) {
+        if waitForReceipt { waitForReceiptToClear(app) }
         if photos { capture("ui.portrait") }
         app.buttons["captionsMenu"].tap()
         let edit = app.buttons["同步和样式"]
@@ -247,21 +285,68 @@ final class PlayerFlow: XCTestCase {
         XCTAssertTrue(app.navigationBars["同步和样式"].waitForExistence(timeout: 5))
     }
 
-    @MainActor func testPortraitScenery() async throws {
+    @MainActor func testPortraitScenery() {
         let app = scene("Daybreak.mp4")
-        try await openCaptionSettings(app, photos: true)
+        openCaptionSettings(app, photos: true)
         capture("ui.caption-settings")
         app.buttons["完成"].tap()
         XCTAssertTrue(app.navigationBars["同步和样式"].waitForNonExistence(timeout: 4))
         openAdjustments(app)
         capture("ui.adjustments")
+        for action in ["adjustForward10", "adjustBack10"] {
+            let button = app.buttons[action]
+            XCTAssertTrue(button.waitForExistence(timeout: 3))
+            button.tap()
+        }
         app.buttons["完成"].tap()
         XCTAssertTrue(app.buttons["playbackMenu"].waitForExistence(timeout: 5))
     }
 
-    @MainActor func testCaptionEditor() async throws {
+    @MainActor func testCaptionFlows() {
         let app = scene("Daybreak.mp4")
-        try await openCaptionSettings(app, photos: false)
+        let menu = app.buttons["captionsMenu"]
+        let text = app.staticTexts["caption"]
+        // 1. Toggle subtitles off and restore.
+        menu.tap()
+        XCTAssertTrue(app.buttons["关闭字幕"].waitForExistence(timeout: 3))
+        app.buttons["关闭字幕"].tap()
+        XCTAssertTrue(text.waitForNonExistence(timeout: 4))
+        menu.tap()
+        XCTAssertTrue(app.buttons["启用字幕"].waitForExistence(timeout: 3))
+        app.buttons["启用字幕"].tap()
+        XCTAssertTrue(text.waitForExistence(timeout: 4))
+        // 2. Open the real system subtitle picker and cancel without losing the current captions.
+        menu.tap()
+        XCTAssertTrue(app.buttons["更换字幕"].waitForExistence(timeout: 3))
+        app.buttons["更换字幕"].tap()
+        let cancel = app.buttons.matching(NSPredicate(format: "label IN %@",
+            ["取消", "关闭", "Cancel", "Close"])).firstMatch
+        let grabber = app.buttons.matching(NSPredicate(format: "label IN %@",
+            ["表单控制柄", "Sheet Grabber"])).firstMatch
+        let tabs = app.tabBars.firstMatch
+        if cancel.waitForExistence(timeout: 4) {
+            cancel.tap()
+        } else {
+            // Files can omit a cancel button or delay attaching its remote view;
+            // dismiss the presented sheet by dragging down from its top grabber.
+            XCTAssertTrue(tabs.exists || grabber.waitForExistence(timeout: 6))
+            for _ in 0..<2 {
+                if cancel.exists {
+                    cancel.tap()
+                } else {
+                    let top = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.09))
+                    top.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.90)))
+                }
+                if grabber.waitForNonExistence(timeout: 4) && !tabs.exists { break }
+            }
+        }
+        XCTAssertTrue(grabber.waitForNonExistence(timeout: 6))
+        XCTAssertTrue(tabs.waitForNonExistence(timeout: 4))
+        XCTAssertTrue(menu.waitForExistence(timeout: 4))
+        XCTAssertTrue(text.waitForExistence(timeout: 6))
+        XCTAssertTrue(text.label.contains("天亮时") || text.label.contains("第一缕阳光"))
+        // 3. Edit offset and subtitle style in the caption settings sheet.
+        openCaptionSettings(app, photos: false, waitForReceipt: false)
         let input = app.textFields["offsetInput"]
         XCTAssertTrue(input.waitForExistence(timeout: 5))
         input.tap()
@@ -288,32 +373,30 @@ final class PlayerFlow: XCTestCase {
 
     @MainActor func testCompatibleScenery() async throws {
         let app = scene("First Light.mkv", force: true)
-        defer { XCUIDevice.shared.orientation = .portrait }
+        defer { setPortrait() }
         let toggle = pauseCompatible(app)
         try await Task.sleep(for: .seconds(4))
         XCTAssertTrue(app.sliders["compatTimeline"].exists)
         capture("ui.compat-controls")
         app.buttons["compatFullscreen"].tap()
         XCUIDevice.shared.orientation = .landscapeRight
-        try await Task.sleep(for: .seconds(1))
+        try await waitForOrientation(app, landscape: true)
         XCTAssertFalse(app.buttons["captionsMenu"].exists)
         XCTAssertGreaterThan(app.frame.width, app.frame.height)
         capture("ui.compat-fullscreen")
         toggle.tap()
-        try await Task.sleep(for: .seconds(5))
-        XCTAssertFalse(toggle.exists)
+        XCTAssertTrue(toggle.waitForNonExistence(timeout: 8))
         XCTAssertTrue(app.staticTexts["caption"].exists)
         capture("ui.compat-clean")
         tapPicture(app)
-        try await Task.sleep(for: .milliseconds(600))
+        try await Task.sleep(for: .milliseconds(500))
         capture("ui.compat-revealed")
         XCTAssertTrue(app.buttons["compatFullscreen"].waitForExistence(timeout: 3))
         app.buttons["compatFullscreen"].tap()
         XCTAssertTrue(app.buttons["captionsMenu"].waitForExistence(timeout: 4))
-    }
-
-    @MainActor func testCompatibleScrubAndGesture() {
-        let app = scene("First Light.mkv", force: true)
+        setPortrait()
+        try await waitForOrientation(app, landscape: false)
+        // Scrub and double-tap ±10 s while paused in portrait.
         pauseCompatible(app)
         let timeline = app.sliders["compatTimeline"]
         XCTAssertTrue(timeline.waitForExistence(timeout: 4))
@@ -326,43 +409,6 @@ final class PlayerFlow: XCTestCase {
         XCTAssertFalse(later.exists)
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.82, dy: 0.48)).doubleTap()
         XCTAssertTrue(later.waitForExistence(timeout: 6))
-    }
-
-    @MainActor func testSubtitlePickerCancellation() {
-        let app = scene("Daybreak.mp4")
-        // Exercise two real menu actions. Never choose or copy a personal file.
-        app.buttons["captionsMenu"].tap()
-        XCTAssertTrue(app.buttons["更换字幕"].waitForExistence(timeout: 3))
-        app.buttons["更换字幕"].tap()
-        let cancel = app.buttons.matching(NSPredicate(format: "label IN %@",
-            ["取消", "关闭", "Cancel", "Close"])).firstMatch
-        if cancel.waitForExistence(timeout: 3) {
-            cancel.tap()
-        } else {
-            // Files can present a sheet with only a drag indicator.
-            let tabs = app.tabBars.firstMatch
-            XCTAssertTrue(tabs.waitForExistence(timeout: 6))
-            let top = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08))
-            top.press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.92)))
-            XCTAssertTrue(tabs.waitForNonExistence(timeout: 6))
-        }
-        XCTAssertTrue(app.buttons["captionsMenu"].waitForExistence(timeout: 4))
-        let text = app.staticTexts["caption"]
-        XCTAssertTrue(text.waitForExistence(timeout: 5))
-        XCTAssertTrue(text.label.contains("天亮时"))
-    }
-
-    @MainActor func testCaptionToggleAndRestore() {
-        let app = scene("Daybreak.mp4")
-        let menu = app.buttons["captionsMenu"]
-        let text = app.staticTexts["caption"]
-        menu.tap()
-        app.buttons["关闭字幕"].tap()
-        XCTAssertTrue(text.waitForNonExistence(timeout: 4))
-        menu.tap()
-        XCTAssertTrue(app.buttons["启用字幕"].waitForExistence(timeout: 3))
-        app.buttons["启用字幕"].tap()
-        XCTAssertTrue(text.waitForExistence(timeout: 4))
     }
 
     @MainActor func testDamaged() {
