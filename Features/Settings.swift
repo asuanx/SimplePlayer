@@ -120,44 +120,55 @@ struct EncodingSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
-            List {
-                Section {
-                    ForEach(item.choices, id: \.charset) { choice in
-                        Button {
-                            session.accept(item, choice)
-                        } label: {
-                            VStack(alignment: .leading, spacing: 8) {
-                                HStack {
-                                    Text(choice.charset.rawValue).font(.headline)
-                                    Spacer()
-                                    Text("\(choice.timeline.cues.count) 条")
-                                        .font(.subheadline.monospacedDigit())
-                                        .foregroundStyle(.secondary)
-                                    if session.entry?.charset == choice.charset {
-                                        Image(systemName: "checkmark")
-                                            .foregroundStyle(.tint)
-                                            .accessibilityLabel("当前编码")
-                                    }
+        if inDrawer {
+            VStack(spacing: 0) {
+                DrawerHeader(title: "字幕编码", actionTitle: "取消", onAction: close)
+                listContent
+            }
+        } else {
+            NavigationStack {
+                listContent
+                    .navigationTitle("字幕编码")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar { Button("取消") { close() } }
+            }
+            .presentationDragIndicator(.visible)
+        }
+    }
+
+    private var listContent: some View {
+        List {
+            Section {
+                ForEach(item.choices, id: \.charset) { choice in
+                    Button {
+                        session.accept(item, choice)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack {
+                                Text(choice.charset.rawValue).font(.headline)
+                                Spacer()
+                                Text("\(choice.timeline.cues.count) 条")
+                                    .font(.subheadline.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                                if session.entry?.charset == choice.charset {
+                                    Image(systemName: "checkmark")
+                                        .foregroundStyle(.tint)
+                                        .accessibilityLabel("当前编码")
                                 }
-                                Text(choice.timeline.cues.prefix(4).map(\.text).joined(separator: "\n"))
-                                    .foregroundStyle(.primary).lineLimit(10)
-                            }.frame(minHeight: 44)
-                        }
-                    }
-                } header: {
-                    Text("请选择文字显示正确的一项")
-                } footer: {
-                    if item.choices.count == 1 {
-                        Text("仅有一种编码可无错解码此字幕。")
+                            }
+                            Text(choice.timeline.cues.prefix(4).map(\.text).joined(separator: "\n"))
+                                .foregroundStyle(.primary).lineLimit(10)
+                        }.frame(minHeight: 44)
                     }
                 }
+            } header: {
+                Text("请选择文字显示正确的一项")
+            } footer: {
+                if item.choices.count == 1 {
+                    Text("仅有一种编码可无错解码此字幕。")
+                }
             }
-            .navigationTitle("字幕编码")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { Button("取消") { close() } }
         }
-        .modifier(DrawerOrSheetPresentation(inDrawer: inDrawer))
     }
 }
 
@@ -172,41 +183,52 @@ struct ChapterList: View {
     }
 
     var body: some View {
-        NavigationStack {
-            List(session.chapters) { chapter in
-                let isCurrent = chapter.id == session.currentChapterID
-                Button {
-                    session.jumpToChapter(chapter)
-                    close()
-                } label: {
-                    HStack(spacing: 12) {
-                        Text(playbackTime(chapter.startMs))
-                            .font(.subheadline.monospacedDigit())
-                            .foregroundStyle(isCurrent ? Color.accentColor : Color.secondary)
-                            .frame(minWidth: 52, alignment: .leading)
-                        Text(chapter.title)
-                            .foregroundStyle(.primary)
-                            .lineLimit(2)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        if isCurrent {
-                            Image(systemName: "speaker.wave.2.fill")
-                                .font(.caption)
-                                .foregroundStyle(.tint)
-                                .accessibilityLabel("当前章节")
-                        }
+        if inDrawer {
+            VStack(spacing: 0) {
+                DrawerHeader(title: "章节", actionTitle: "完成", onAction: close)
+                listContent
+            }
+        } else {
+            NavigationStack {
+                listContent
+                    .navigationTitle("章节")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) { Button("完成") { close() } }
                     }
-                    .frame(minHeight: 44)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
             }
-            .navigationTitle("章节")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("完成") { close() } }
-            }
+            .presentationDragIndicator(.visible)
         }
-        .modifier(DrawerOrSheetPresentation(inDrawer: inDrawer))
+    }
+
+    private var listContent: some View {
+        List(session.chapters) { chapter in
+            let isCurrent = chapter.id == session.currentChapterID
+            Button {
+                session.jumpToChapter(chapter)
+                close()
+            } label: {
+                HStack(spacing: 12) {
+                    Text(playbackTime(chapter.startMs))
+                        .font(.subheadline.monospacedDigit())
+                        .foregroundStyle(isCurrent ? Color.accentColor : Color.secondary)
+                        .frame(minWidth: 52, alignment: .leading)
+                    Text(chapter.title)
+                        .foregroundStyle(.primary)
+                        .lineLimit(2)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if isCurrent {
+                        Image(systemName: "speaker.wave.2.fill")
+                            .font(.caption)
+                            .foregroundStyle(.tint)
+                            .accessibilityLabel("当前章节")
+                    }
+                }
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
     }
 }
 
@@ -257,102 +279,167 @@ struct CaptionSettings: View {
     }
 
     var body: some View {
-        @Bindable var prefs = session.prefs
-        NavigationStack(path: $path) {
-            Form {
-                if let cue = session.timeline?.cues.first {
-                    Section("首条预览") {
-                        CaptionPreview(cues: [cue], style: session.prefs.style, order: session.entry?.order ?? .automatic)
-                            .frame(minHeight: inDrawer ? min(previewHeight, 84) : min(previewHeight, 320))
-                            .listRowInsets(EdgeInsets())
-                        CaptionInfo(session: session, closeSheet: close)
-                        if let encoding = session.entry?.charset { LabeledContent("编码", value: encoding.rawValue) }
-                    }
-                }
-                Section {
-                    Stepper("偏移 \(session.offset) 毫秒", value: Binding(get: { session.offset }, set: session.setOffset),
-                            in: -86400000...86400000, step: 100)
-                    LabeledContent("手动输入") {
-                        TextField("毫秒", text: $input, prompt: Text("0"))
-                            .accessibilityIdentifier("offsetInput")
-                            .focused($editingOffset)
-                            .onChange(of: editingOffset) { _, editing in
-                                // The caret can land to the left of a right-aligned
-                                // zero. Don't let that zero multiply new input by ten.
-                                if editing && input == "0" { input = "" }
-                                if !editing && input.isEmpty { input = String(session.offset) }
-                            }
-                            .keyboardType(.numbersAndPunctuation)
-                            .autocorrectionDisabled()
-                            .multilineTextAlignment(.trailing)
-                            .monospacedDigit()
-                            .accessibilityLabel("输入偏移毫秒，可带正负号")
-                            .onSubmit { apply() }
-                    }
-                    HStack {
-                        Button("应用偏移") { apply() }.frame(minHeight: 44)
-                        Spacer()
-                        Button("归零") { editingOffset = false; session.setOffset(0); input = "0" }.frame(minHeight: 44)
-                    }.buttonStyle(.borderless)
-                    HStack(spacing: 8) {
-                        ForEach([-1000, -500, 500, 1000], id: \.self) { delta in
-                            let label = delta > 0
-                                ? (delta == 1000 ? "+1 秒" : "+0.5 秒")
-                                : (delta == -1000 ? "-1 秒" : "-0.5 秒")
-                            Button(label) {
-                                editingOffset = false
-                                session.setOffset(session.offset + delta)
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.75)
-                            .frame(maxWidth: .infinity, minHeight: 44)
+        if inDrawer {
+            drawerBody
+        } else {
+            NavigationStack(path: $path) {
+                mainForm
+                    .navigationTitle("同步和样式")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .navigationDestination(for: CaptionRoute.self) { route in
+                        switch route {
+                        case .style:
+                            StyleEditor(prefs: session.prefs, cue: session.timeline?.cues.first,
+                                        order: session.entry?.order ?? .automatic)
+                        case .browser:
+                            CaptionBrowser(session: session, inDrawer: false) { close() }
                         }
                     }
-                } header: { Text("同步") } footer: { Text("正数延后，负数提前。每次微调 100 毫秒。") }
-                Section {
-                    Picker("显示方式", selection: $prefs.style.mode) {
-                        ForEach(Reading.allCases, id: \.self) { Text(LocalizedStringKey($0.rawValue)).tag($0) }
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) { Button("完成") { close() } }
+                        ToolbarItemGroup(placement: .keyboard) {
+                            Spacer()
+                            if editingOffset { Button("应用并收起") { apply() } }
+                        }
                     }
-                    Picker("双语行序", selection: Binding(get: { session.entry?.order ?? .automatic }, set: session.setOrder)) {
-                        ForEach(LineOrder.allCases, id: \.self) { Text(LocalizedStringKey($0.rawValue)).tag($0) }
+            }
+            .presentationDragIndicator(.visible)
+        }
+    }
+
+    @ViewBuilder private var drawerBody: some View {
+        switch path.last {
+        case .style:
+            VStack(spacing: 0) {
+                DrawerHeader(title: "字幕样式", backTitle: "返回", onBack: { _ = path.popLast() },
+                             actionTitle: "完成", onAction: close)
+                StyleEditor(prefs: session.prefs, cue: session.timeline?.cues.first,
+                            order: session.entry?.order ?? .automatic, liveVideoVisible: true, inDrawer: true)
+            }
+        case .browser:
+            VStack(spacing: 0) {
+                DrawerHeader(title: "全部字幕", backTitle: "返回", onBack: { _ = path.popLast() },
+                             actionTitle: "完成", onAction: close)
+                CaptionBrowser(session: session, inDrawer: true) { close() }
+            }
+        case nil:
+            VStack(spacing: 0) {
+                DrawerHeader(title: "同步和样式", actionTitle: "完成", onAction: close)
+                mainForm
+            }
+        }
+    }
+
+    @ViewBuilder private var mainForm: some View {
+        @Bindable var prefs = session.prefs
+        Form {
+            if let cue = session.timeline?.cues.first {
+                Section("首条预览") {
+                    CaptionPreview(cues: [cue], style: session.prefs.style, order: session.entry?.order ?? .automatic)
+                        .frame(minHeight: inDrawer ? min(previewHeight, 84) : min(previewHeight, 320))
+                        .listRowInsets(EdgeInsets())
+                    CaptionInfo(session: session, closeSheet: close)
+                    if let encoding = session.entry?.charset { LabeledContent("编码", value: encoding.rawValue) }
+                }
+            }
+            Section {
+                Stepper("偏移 \(session.offset) 毫秒", value: Binding(get: { session.offset }, set: session.setOffset),
+                        in: -86400000...86400000, step: 100)
+                LabeledContent("手动输入") {
+                    TextField("毫秒", text: $input, prompt: Text("0"))
+                        .accessibilityIdentifier("offsetInput")
+                        .focused($editingOffset)
+                        .onChange(of: editingOffset) { _, editing in
+                            // The caret can land to the left of a right-aligned
+                            // zero. Don't let that zero multiply new input by ten.
+                            if editing && input == "0" { input = "" }
+                            if !editing && input.isEmpty { input = String(session.offset) }
+                        }
+                        .keyboardType(.numbersAndPunctuation)
+                        .autocorrectionDisabled()
+                        .multilineTextAlignment(.trailing)
+                        .monospacedDigit()
+                        .accessibilityLabel("输入偏移毫秒，可带正负号")
+                        .onSubmit { apply() }
+                }
+                HStack {
+                    Button("应用偏移") { apply() }.frame(minHeight: 44)
+                    Spacer()
+                    Button("归零") { editingOffset = false; session.setOffset(0); input = "0" }.frame(minHeight: 44)
+                }.buttonStyle(.borderless)
+                HStack(spacing: 8) {
+                    ForEach([-1000, -500, 500, 1000], id: \.self) { delta in
+                        let label = delta > 0
+                            ? (delta == 1000 ? "+1 秒" : "+0.5 秒")
+                            : (delta == -1000 ? "-1 秒" : "-0.5 秒")
+                        Button(label) {
+                            editingOffset = false
+                            session.setOffset(session.offset + delta)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                        .frame(maxWidth: .infinity, minHeight: 44)
                     }
+                }
+            } header: { Text("同步") } footer: { Text("正数延后，负数提前。每次微调 100 毫秒。") }
+            Section {
+                Picker("显示方式", selection: $prefs.style.mode) {
+                    ForEach(Reading.allCases, id: \.self) { Text(LocalizedStringKey($0.rawValue)).tag($0) }
+                }
+                Picker("双语行序", selection: Binding(get: { session.entry?.order ?? .automatic }, set: session.setOrder)) {
+                    ForEach(LineOrder.allCases, id: \.self) { Text(LocalizedStringKey($0.rawValue)).tag($0) }
+                }
+                if inDrawer {
+                    Button {
+                        path.append(.style)
+                    } label: {
+                        HStack {
+                            Text("字幕样式").foregroundStyle(.primary)
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(.tertiary)
+                        }
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("openCaptionStyle")
+                    if session.timeline != nil {
+                        Button {
+                            path.append(.browser)
+                        } label: {
+                            HStack {
+                                Text("浏览全部字幕").foregroundStyle(.primary)
+                                Spacer()
+                                Image(systemName: "chevron.right")
+                                    .font(.footnote.weight(.semibold))
+                                    .foregroundStyle(.tertiary)
+                            }
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                } else {
                     NavigationLink("字幕样式", value: CaptionRoute.style)
                         .accessibilityIdentifier("openCaptionStyle")
                     if session.timeline != nil {
                         NavigationLink("浏览全部字幕", value: CaptionRoute.browser)
                     }
                 }
-                if session.timeline != nil {
-                    CueNavigationSection(session: session)
-                }
             }
-            .navigationTitle("同步和样式")
-            .navigationBarTitleDisplayMode(.inline)
-            .navigationDestination(for: CaptionRoute.self) { route in
-                switch route {
-                case .style:
-                    StyleEditor(prefs: session.prefs, cue: session.timeline?.cues.first,
-                                order: session.entry?.order ?? .automatic, liveVideoVisible: inDrawer)
-                case .browser:
-                    CaptionBrowser(session: session, inDrawer: inDrawer) { close() }
-                }
-            }
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("完成") { close() } }
-                ToolbarItemGroup(placement: .keyboard) {
-                    Spacer()
-                    if editingOffset { Button("应用并收起") { apply() } }
-                }
-            }
-            .onAppear { input = String(session.offset) }
-            .onChange(of: session.offset) { _, value in input = String(value) }
-            .alert("请输入一天以内的整数毫秒值", isPresented: $invalid) {
-                Button("重新输入") { input = String(session.offset) }
+            if session.timeline != nil {
+                CueNavigationSection(session: session)
             }
         }
-        .modifier(DrawerOrSheetPresentation(inDrawer: inDrawer))
+        .onAppear { input = String(session.offset) }
+        .onChange(of: session.offset) { _, value in input = String(value) }
+        .alert("请输入一天以内的整数毫秒值", isPresented: $invalid) {
+            Button("重新输入") { input = String(session.offset) }
+        }
     }
 
     private func apply() {
@@ -394,18 +481,6 @@ private struct CueNavigationSection: View {
                 .buttonStyle(.bordered)
                 .disabled(!session.hasNextCue)
             }
-        }
-    }
-}
-
-private struct DrawerOrSheetPresentation: ViewModifier {
-    let inDrawer: Bool
-
-    func body(content: Content) -> some View {
-        if inDrawer {
-            content
-        } else {
-            content.presentationDragIndicator(.visible)
         }
     }
 }
@@ -482,51 +557,75 @@ private struct CaptionBrowser: View {
         let rows = filteredItems
         let hasQuery = !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         ScrollViewReader { proxy in
-            Group {
-                if building && cachedItems.isEmpty {
-                    ProgressView()
-                } else if rows.isEmpty && hasQuery {
-                    ContentUnavailableView.search(text: query)
-                } else {
-                    List(rows) { item in
-                        let isCurrent = session.active.contains(item.cue)
-                        Button {
-                            session.jump(to: item.cue)
-                            closeSheet()
-                        } label: {
-                            HStack(alignment: .top, spacing: 12) {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text("#\(item.id + 1)")
-                                        .font(.caption2.monospacedDigit())
-                                        .foregroundStyle(.secondary)
-                                    Text(playbackTime(item.shiftedStart))
-                                        .font(.caption.monospacedDigit().weight(.medium))
-                                        .foregroundStyle(isCurrent ? Color.accentColor : Color.secondary)
-                                }
-                                .frame(minWidth: 52, alignment: .leading)
-                                Text(item.display)
-                                    .foregroundStyle(.primary)
-                                    .multilineTextAlignment(.leading)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                if isCurrent {
-                                    Image(systemName: "speaker.wave.2.fill")
-                                        .font(.caption)
-                                        .foregroundStyle(.tint)
-                                        .accessibilityLabel("当前对白")
-                                }
+            let listArea = VStack(spacing: 0) {
+                if inDrawer {
+                    HStack(spacing: 8) {
+                        Image(systemName: "magnifyingglass")
+                            .foregroundStyle(.secondary)
+                            .accessibilityHidden(true)
+                        TextField("搜索对白", text: $query)
+                            .autocorrectionDisabled()
+                        if !query.isEmpty {
+                            Button {
+                                query = ""
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .foregroundStyle(.secondary)
                             }
-                            .padding(.vertical, 2)
-                            .frame(minHeight: 44)
-                            .contentShape(Rectangle())
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("取消")
                         }
-                        .buttonStyle(.plain)
-                        .id(item.id)
+                    }
+                    .padding(.horizontal, 10)
+                    .frame(minHeight: 36)
+                    .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                }
+                Group {
+                    if building && cachedItems.isEmpty {
+                        ProgressView()
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else if rows.isEmpty && hasQuery {
+                        ContentUnavailableView.search(text: query)
+                    } else {
+                        List(rows) { item in
+                            let isCurrent = session.active.contains(item.cue)
+                            Button {
+                                session.jump(to: item.cue)
+                                closeSheet()
+                            } label: {
+                                HStack(alignment: .top, spacing: 12) {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text("#\(item.id + 1)")
+                                            .font(.caption2.monospacedDigit())
+                                            .foregroundStyle(.secondary)
+                                        Text(playbackTime(item.shiftedStart))
+                                            .font(.caption.monospacedDigit().weight(.medium))
+                                            .foregroundStyle(isCurrent ? Color.accentColor : Color.secondary)
+                                    }
+                                    .frame(minWidth: 52, alignment: .leading)
+                                    Text(item.display)
+                                        .foregroundStyle(.primary)
+                                        .multilineTextAlignment(.leading)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                    if isCurrent {
+                                        Image(systemName: "speaker.wave.2.fill")
+                                            .font(.caption)
+                                            .foregroundStyle(.tint)
+                                            .accessibilityLabel("当前对白")
+                                    }
+                                }
+                                .padding(.vertical, 2)
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .id(item.id)
+                        }
                     }
                 }
             }
-            .navigationTitle("全部字幕")
-            .navigationBarTitleDisplayMode(.inline)
-            .searchable(text: $query, prompt: "搜索对白")
             .task(id: cacheKey) {
                 let targetKey = cacheKey
                 guard let cues = session.timeline?.cues, !cues.isEmpty else {
@@ -552,6 +651,14 @@ private struct CaptionBrowser: View {
                     }
                 }
             }
+            if inDrawer {
+                listArea
+            } else {
+                listArea
+                    .navigationTitle("全部字幕")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .searchable(text: $query, prompt: "搜索对白")
+            }
         }
     }
 }
@@ -561,6 +668,7 @@ struct StyleEditor: View {
     let cue: Cue?
     let order: LineOrder
     var liveVideoVisible = false
+    var inDrawer = false
     @State private var reset = false
     @ScaledMetric(relativeTo: .body) private var previewHeight: CGFloat = 146
     @Environment(\.verticalSizeClass) private var verticalSize
@@ -591,7 +699,7 @@ struct StyleEditor: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
+        let editor = VStack(spacing: 0) {
             ScrollView {
                 CaptionPreview(cues: [cue ?? Cue(start: 0, end: 1, text: "Subtitle preview\n字幕样式预览")],
                                style: prefs.style, order: order)
@@ -630,6 +738,11 @@ struct StyleEditor: View {
                         Button("恢复默认", role: .destructive) { prefs.style = CaptionStyle() }
                     }
             }
-        }.navigationTitle("字幕样式").navigationBarTitleDisplayMode(.inline)
+        }
+        if inDrawer {
+            editor
+        } else {
+            editor.navigationTitle("字幕样式").navigationBarTitleDisplayMode(.inline)
+        }
     }
 }

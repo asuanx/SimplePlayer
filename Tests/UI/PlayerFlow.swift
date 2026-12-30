@@ -464,15 +464,18 @@ final class PlayerFlow: XCTestCase {
         let syncItem = app.buttons["同步和样式"]
         XCTAssertTrue(syncItem.waitForExistence(timeout: 4))
         syncItem.tap()
-        let drawerBar = app.navigationBars["同步和样式"]
-        XCTAssertTrue(drawerBar.waitForExistence(timeout: 5))
-        XCTAssertGreaterThan(drawerBar.frame.minX, app.frame.width * 0.35)
+        let collapse = app.buttons["collapseSideDrawer"]
+        XCTAssertTrue(collapse.waitForExistence(timeout: 5))
+        let drawerTitle = app.staticTexts["drawerTitle"]
+        XCTAssertTrue(drawerTitle.waitForExistence(timeout: 3))
+        XCTAssertEqual(drawerTitle.label, "同步和样式")
+        XCTAssertGreaterThan(collapse.frame.minX, app.frame.width * 0.35)
         let splitCaption = app.staticTexts["caption"]
         XCTAssertTrue(splitCaption.exists)
-        XCTAssertLessThanOrEqual(splitCaption.frame.maxX, drawerBar.frame.minX + 4)
+        XCTAssertLessThanOrEqual(splitCaption.frame.maxX, collapse.frame.minX + 4)
         // Direct tap on the leading video pane dismisses the drawer without a transparent overlay.
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.22, dy: 0.45)).tap()
-        XCTAssertTrue(drawerBar.waitForNonExistence(timeout: 4))
+        XCTAssertTrue(collapse.waitForNonExistence(timeout: 4))
         // Verify fullscreen lock hides controls and unlocks cleanly.
         _ = revealFreshCompatibleControls(app)
         let lockButton = app.buttons["lockScreen"]

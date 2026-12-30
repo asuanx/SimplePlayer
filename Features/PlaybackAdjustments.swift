@@ -74,96 +74,107 @@ struct PlaybackAdjustments: View {
     }
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(spacing: 16) {
-                    HStack(spacing: 0) {
-                        TenSecondJump(session: session, forward: false, inSheet: true)
-                        AdjustmentTime(session: session, forward: false)
-                        Text("/").foregroundStyle(.secondary).accessibilityHidden(true)
-                        AdjustmentTime(session: session, forward: true)
-                        TenSecondJump(session: session, forward: true, inSheet: true)
+        if inDrawer {
+            VStack(spacing: 0) {
+                DrawerHeader(title: "播放调节", actionTitle: "完成", onAction: close)
+                scrollContent
+            }
+        } else {
+            NavigationStack {
+                scrollContent
+                    .navigationTitle("播放调节")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) { Button("完成") { close() } }
                     }
-                    .buttonStyle(.plain)
-                    .font(.body.monospacedDigit())
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.65)
-                    HStack(spacing: 16) {
-                        Image(systemName: "sun.min.fill").accessibilityHidden(true).frame(width: 24)
-                        Slider(value: Binding(get: { session.brightness }, set: session.changeBrightness))
-                            .frame(height: 44)
-                            .accessibilityLabel("屏幕亮度")
-                            .accessibilityIdentifier("brightness")
-                        Image(systemName: "sun.max.fill").accessibilityHidden(true).frame(width: 24)
-                    }
-                    .frame(height: 44)
-                    #if !targetEnvironment(simulator)
-                    HStack(spacing: 16) {
-                        Image(systemName: "speaker.fill").accessibilityHidden(true).frame(width: 24)
-                        Volume()
-                            .frame(height: 44)
-                        Image(systemName: "speaker.wave.3.fill").accessibilityHidden(true).frame(width: 24)
-                    }
-                    .frame(height: 44)
-                    #endif
-                    if session.supportsAudioDelay {
-                        Divider().padding(.vertical, 2)
-                        VStack(alignment: .leading, spacing: 8) {
-                            HStack {
-                                Text("音频同步延迟")
-                                    .font(.subheadline.weight(.medium))
-                                Spacer()
-                                Text(session.audioDelayMs == 0 ? "0 毫秒" : "\(session.audioDelayMs > 0 ? "+" : "")\(session.audioDelayMs) 毫秒")
-                                    .font(.subheadline.monospacedDigit())
-                                    .foregroundStyle(.secondary)
-                            }
-                            ViewThatFits(in: .horizontal) {
-                                HStack(spacing: 8) {
-                                    audioDelayButtons
-                                }
-                                VStack(spacing: 8) {
-                                    HStack(spacing: 8) {
-                                        Button("-50 毫秒") { session.setAudioDelay(session.audioDelayMs - 50) }
-                                            .buttonStyle(.bordered)
-                                            .controlSize(.small)
-                                            .frame(maxWidth: .infinity, minHeight: 44)
-                                        Button("+50 毫秒") { session.setAudioDelay(session.audioDelayMs + 50) }
-                                            .buttonStyle(.bordered)
-                                            .controlSize(.small)
-                                            .frame(maxWidth: .infinity, minHeight: 44)
-                                    }
-                                    Button("归零") { session.setAudioDelay(0) }
-                                        .buttonStyle(.bordered)
-                                        .controlSize(.small)
-                                        .disabled(session.audioDelayMs == 0)
-                                        .frame(maxWidth: .infinity, minHeight: 44)
-                                }
-                            }
-                            Text("用于修正蓝牙耳机或音箱的音画延迟。")
-                                .font(.caption)
+            }
+            .modifier(SheetPresentation(enabled: true, height: compactHeight, largeOnly: textSize.isAccessibilitySize))
+        }
+    }
+
+    private var scrollContent: some View {
+        ScrollView {
+            VStack(spacing: 16) {
+                HStack(spacing: 0) {
+                    TenSecondJump(session: session, forward: false, inSheet: true)
+                    AdjustmentTime(session: session, forward: false)
+                    Text("/").foregroundStyle(.secondary).accessibilityHidden(true)
+                    AdjustmentTime(session: session, forward: true)
+                    TenSecondJump(session: session, forward: true, inSheet: true)
+                }
+                .buttonStyle(.plain)
+                .font(.body.monospacedDigit())
+                .lineLimit(1)
+                .minimumScaleFactor(0.65)
+                HStack(spacing: 16) {
+                    Image(systemName: "sun.min.fill").accessibilityHidden(true).frame(width: 24)
+                    Slider(value: Binding(get: { session.brightness }, set: session.changeBrightness))
+                        .frame(height: 44)
+                        .accessibilityLabel("屏幕亮度")
+                        .accessibilityIdentifier("brightness")
+                    Image(systemName: "sun.max.fill").accessibilityHidden(true).frame(width: 24)
+                }
+                .frame(height: 44)
+                #if !targetEnvironment(simulator)
+                HStack(spacing: 16) {
+                    Image(systemName: "speaker.fill").accessibilityHidden(true).frame(width: 24)
+                    Volume()
+                        .frame(height: 44)
+                    Image(systemName: "speaker.wave.3.fill").accessibilityHidden(true).frame(width: 24)
+                }
+                .frame(height: 44)
+                #endif
+                if session.supportsAudioDelay {
+                    Divider().padding(.vertical, 2)
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Text("音频同步延迟")
+                                .font(.subheadline.weight(.medium))
+                            Spacer()
+                            Text(session.audioDelayMs == 0 ? "0 毫秒" : "\(session.audioDelayMs > 0 ? "+" : "")\(session.audioDelayMs) 毫秒")
+                                .font(.subheadline.monospacedDigit())
                                 .foregroundStyle(.secondary)
                         }
-                    }
-                    if let info = session.mediaInfoSummary {
-                        Text(info)
-                            .font(.footnote.monospacedDigit())
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 8) {
+                                audioDelayButtons
+                            }
+                            VStack(spacing: 8) {
+                                HStack(spacing: 8) {
+                                    Button("-50 毫秒") { session.setAudioDelay(session.audioDelayMs - 50) }
+                                        .buttonStyle(.bordered)
+                                        .controlSize(.small)
+                                        .frame(maxWidth: .infinity, minHeight: 44)
+                                    Button("+50 毫秒") { session.setAudioDelay(session.audioDelayMs + 50) }
+                                        .buttonStyle(.bordered)
+                                        .controlSize(.small)
+                                        .frame(maxWidth: .infinity, minHeight: 44)
+                                }
+                                Button("归零") { session.setAudioDelay(0) }
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.small)
+                                    .disabled(session.audioDelayMs == 0)
+                                    .frame(maxWidth: .infinity, minHeight: 44)
+                            }
+                        }
+                        Text("用于修正蓝牙耳机或音箱的音画延迟。")
+                            .font(.caption)
                             .foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity, alignment: .center)
-                            .padding(.top, 4)
                     }
                 }
-                .padding(.horizontal, inDrawer ? 16 : 24)
-                .padding(.vertical, 16)
+                if let info = session.mediaInfoSummary {
+                    Text(info)
+                        .font(.footnote.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                        .padding(.top, 4)
+                }
             }
-            .scrollBounceBehavior(.basedOnSize)
-            .navigationTitle("播放调节")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("完成") { close() } }
-            }
-            .onAppear { session.syncBrightness() }
+            .padding(.horizontal, inDrawer ? 16 : 24)
+            .padding(.vertical, 16)
         }
-        .modifier(SheetPresentation(enabled: !inDrawer, height: compactHeight, largeOnly: textSize.isAccessibilitySize))
+        .scrollBounceBehavior(.basedOnSize)
+        .onAppear { session.syncBrightness() }
     }
 
     @ViewBuilder private var audioDelayButtons: some View {
