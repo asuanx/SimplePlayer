@@ -196,7 +196,9 @@ import Observation
             phase = state
             UIApplication.shared.isIdleTimerDisabled = running || previousIdle
         }
-        if now.timeIntervalSince(seekDate) > 3 { seeking = nil }
+        // CompatibleEngine times out against active playback only. Its cached
+        // time can predate an entire series of seeks while paused.
+        if seeking != nil, engine is NativeEngine, now.timeIntervalSince(seekDate) > 3 { seeking = nil }
         let actual = seeking ?? engine.milliseconds
         if actual != position { position = actual }
         refreshCaptions()
@@ -275,6 +277,7 @@ import Observation
             self.refreshCaptions()
             self.save()
         }
+        if !requestedPlay && seeking != nil && engine is CompatibleEngine { save() }
     }
 
     func changeBrightness(_ new: Double) {

@@ -45,6 +45,33 @@ struct SampledMediaPosition {
     }
 }
 
+/// libVLC 3 sends time events only in PLAYING_S. A paused transport can
+/// already display the requested frame while VLCKit still holds the old time.
+struct SeekConfirmation {
+    let target: Int
+    let previous: Int
+    private var started: Int?
+
+    init(target: Int, previous: Int) {
+        self.target = target
+        self.previous = previous
+    }
+
+    mutating func resolved(media: Int, host: Int, running: Bool) -> Bool {
+        guard running else {
+            started = nil
+            return false
+        }
+        if media != previous && abs(media - target) <= 500 { return true }
+        guard let started, host >= started else {
+            self.started = host
+            return false
+        }
+        // Fall back to the decoder's real position if it rejected the seek.
+        return host - started >= 3000
+    }
+}
+
 struct PlaybackRules {
     static func seek(_ requested: Int, duration: Int) -> Int {
         max(0, duration > 0 ? min(duration, requested) : requested)

@@ -26,6 +26,7 @@ print("\n".join(report))
 index = json.loads((folder / "screenshots/manifest.json").read_text(encoding="utf-8"))
 scenes = {"reference", "playback-menu", "fill", "home", "history", "settings", "wide", "portrait", "native-controls", "native-landscape",
           "native-fullscreen", "native-full-controls", "compat-revealed",
+          "avi-paused", "avi-forward", "avi-back", "avi-scrub", "avi-resumed",
           "caption-menu", "caption-settings", "caption-style", "adjustments", "compat-controls", "compat-fullscreen", "compat-clean"}
 for group in index:
     for entry in group["attachments"]:

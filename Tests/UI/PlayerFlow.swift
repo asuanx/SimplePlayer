@@ -73,6 +73,7 @@ final class PlayerFlow: XCTestCase {
         XCTAssertEqual(try elapsed(), initial, accuracy: 1)
         XCTAssertTrue((0..<15).contains(initial))
         XCTAssertTrue(app.staticTexts["caption"].exists)
+        capture("ui.avi-paused")
         for (action, target) in [("adjustForward10", initial + 10), ("adjustBack10", initial)] {
             openAdjustments(app)
             let button = app.buttons[action]
@@ -82,6 +83,7 @@ final class PlayerFlow: XCTestCase {
             XCTAssertTrue(app.navigationBars["播放调节"].waitForNonExistence(timeout: 5))
             XCTAssertTrue(timeline.waitForExistence(timeout: 5))
             let actual = try elapsed()
+            capture(action == "adjustForward10" ? "ui.avi-forward" : "ui.avi-back")
             XCTAssertEqual(actual, target, accuracy: 1)
             XCTAssertEqual(app.staticTexts["caption"].exists, actual < 15)
         }
@@ -92,6 +94,20 @@ final class PlayerFlow: XCTestCase {
         XCTAssertTrue(app.staticTexts["caption"].waitForNonExistence(timeout: 5))
         let middle = try elapsed()
         XCTAssertTrue((15..<29).contains(middle), "Unexpected AVI time \(middle)")
+        try await Task.sleep(for: .seconds(4))
+        capture("ui.avi-scrub")
+        XCTAssertEqual(try elapsed(), middle, accuracy: 1)
+        XCTAssertFalse(app.staticTexts["caption"].exists)
+        // Wait past the running seek deadline, then read the decoder's
+        // advancing position and preserve its burned-in clock for comparison.
+        toggle.tap()
+        XCTAssertTrue(timeline.waitForNonExistence(timeout: 9))
+        tapPicture(app)
+        XCTAssertTrue(timeline.waitForExistence(timeout: 4))
+        capture("ui.avi-resumed")
+        let advanced = try elapsed()
+        XCTAssertGreaterThanOrEqual(advanced, middle + 2)
+        XCTAssertLessThanOrEqual(advanced, middle + 11)
     }
 
     @MainActor private func openAdjustments(_ app: XCUIApplication) {

@@ -141,7 +141,7 @@ extension CMTime {
     private let player = VLCMediaPlayer(options: ["--no-sub-autodetect-file", "--no-spu", "--no-osd",
                                                   "--no-video-title-show", "--no-metadata-network-access", "--quiet"])
     private var desired: Float = 1
-    private var pending: (Int, () -> Void)?
+    private var pending: (confirmation: SeekConfirmation, done: () -> Void)?
     private var clock = SampledMediaPosition()
     private var settled = false
     private var filling = false
@@ -165,7 +165,8 @@ extension CMTime {
         let running = player.isPlaying
         if running { settled = true }
         let sample = max(0, player.time.value?.intValue ?? 0)
-        clock.update(media: sample, host: CMClockGetTime(CMClockGetHostTimeClock()).ms,
+        let host = CMClockGetTime(CMClockGetHostTimeClock()).ms
+        clock.update(media: sample, host: host,
                      running: running && pending == nil, rate: Double(player.rate))
         let bounds = surface.bounds.size, video = player.videoSize
         if fill != filling || lastSize != bounds || lastVideo != video {
@@ -178,7 +179,8 @@ extension CMTime {
                 player.scaleFactor = Float(ratio * surface.contentScaleFactor)
             } else { player.scaleFactor = 0 }
         }
-        if let (target, done) = pending, abs(sample - target) <= 500 || ended {
+        let resolved = pending?.confirmation.resolved(media: sample, host: host, running: running) == true
+        if let done = pending?.done, resolved || ended {
             pending = nil
             done()
         }
@@ -223,7 +225,13 @@ extension CMTime {
     }
     func seek(_ position: Int, completion: @escaping () -> Void) {
         clock.hold()
-        pending = (position, completion)
+        if player.state == .paused && !player.isSeekable {
+            pending = nil
+            completion()
+            return
+        }
+        let sample = max(0, player.time.value?.intValue ?? 0)
+        pending = (SeekConfirmation(target: position, previous: sample), completion)
         player.time = VLCTime(number: NSNumber(value: position))
     }
     func stop() {
