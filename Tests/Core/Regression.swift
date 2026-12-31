@@ -370,6 +370,26 @@ struct Regression {
         try check(wideSafe.contains(lowFrame) && wideSafe.contains(ctrlFrame))
         try check(lowFrame.maxY > ctrlFrame.maxY + 50)
         try check(wideSafe.maxY - lowFrame.maxY <= 6.5)
+        // Compatible path fixes controls=0 across portrait and landscape, keeping automatic and manual elevation stable.
+        let portraitSafe = CGRect(x: 12, y: 0, width: 378, height: 734)
+        let portraitWidePic = CGRect(x: 0, y: 254, width: 402, height: 226)
+        let compatWideAuto = CaptionLayout.frame(content: CGSize(width: 260, height: 52),
+                                                 safe: portraitSafe, picture: portraitWidePic, controls: 0, elevation: 0)
+        let nativeWideAuto = CaptionLayout.frame(content: CGSize(width: 260, height: 52),
+                                                 safe: portraitSafe, picture: portraitWidePic, controls: 66, elevation: 0)
+        try check(compatWideAuto == nativeWideAuto && compatWideAuto.minY > portraitWidePic.maxY)
+        try check(CaptionLayout.spaceBelow(picture: portraitWidePic, safe: portraitSafe, controls: 0)
+                  > CaptionLayout.spaceBelow(picture: portraitWidePic, safe: portraitSafe, controls: 66) + 50)
+        var previousY = CGFloat.greatestFiniteMagnitude
+        for level in [0.0, 0.25, 0.5, 1.0] {
+            let portraitFrame = CaptionLayout.frame(content: CGSize(width: 260, height: 52),
+                                                    safe: portraitSafe, picture: portraitSafe, controls: 0, elevation: level)
+            let landscapeFrame = CaptionLayout.frame(content: CGSize(width: 260, height: 52),
+                                                     safe: wideSafe, picture: wideSafe, controls: 0, elevation: level)
+            try check(portraitSafe.contains(portraitFrame) && wideSafe.contains(landscapeFrame))
+            try check(landscapeFrame.minY < previousY)
+            previousY = landscapeFrame.minY
+        }
         return checks
     }
 }

@@ -2,6 +2,12 @@
 
 执行 Scripts/check.ps1、Scripts/test.sh，真机安装流程见 [Build.md](Build.md)。下表区分 Windows 逻辑、iPhone 模拟器和实机。各文件路径相对仓库根目录。
 
+## 2026-12-31 字幕位置稳定与右侧浮层抽屉改造（本地工作区）
+
+本节对应 `0d36ab2` 之上的未提交本地工作区改动。兼容路径的 `CompatibleSurface` 将 `CaptionOverlay.controls` 固定为 `0`，解除进度条显隐与字幕排版及安全区预留的关联，底栏出现时暂时覆盖，自动与手动位置均不跳动。横屏取消 `HStack` 分栏，保持 `Player.stage` 为完整尺寸的单一视图并独立忽略键盘安全区，通过 `.overlay(alignment: .trailing)` 覆盖 `SideDrawer`（抽屉自身响应键盘，并按 `immersive` 控制是否延伸至顶部），打开抽屉不再隐藏原生导航栏或状态栏，也不改变 `CompatiblePlayer` 的容器安全区忽略策略。原生 `NativeSurface` 保持稳定的 66/70 pt 底部预留与全部系统交互，竖屏面板维持系统 sheet。同步更新字幕位置提示文案、209 条简中目录与 `Regression.swift`、`Integration.swift`、`PlayerFlow.swift` 断言，比较同一句字幕与 `playerStage` 在进度条显隐、抽屉开关前中后及手动位置下的真实 `frame`。
+
+Windows 本地使用 `pwsh -File Scripts/check.ps1` 检查可移植 Swift 5 核心断言（1,733 项）、文件替身、全仓语法、209 条简中目录、资源与依赖哈希、委托书一致性、FFmpeg、脚本及 `git diff --check`，不代替 iOS 构建或运行结果。Xcode iOS SDK 编译、无签名 Release、`SimplePlayerTests`、`SimplePlayerUITests`、`display-check.sh` 紧凑小屏复测、横屏键盘滚动、VoiceOver 与真机实测均待在 Mac 或云端与设备验证。
+
 ## 2026-12-31 全面审查与云端全绿验收
 
 本节对应应用与测试提交 `ebcd075`（基于 `76a66f6` 之上提交完整交互改造并经全面代码审查与多轮云端实测定位修复）。

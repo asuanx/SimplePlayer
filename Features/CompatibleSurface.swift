@@ -6,7 +6,6 @@ import AVFoundation
 struct CompatibleSurface: UIViewRepresentable {
     let engine: CompatibleEngine
     let session: Session
-    let controls: CGFloat
     let immersive: Bool
     let panelOpen: Bool
     let locked: Bool
@@ -344,6 +343,9 @@ struct CompatibleSurface: UIViewRepresentable {
         host.clipsToBounds = true
         host.backgroundColor = .black
         let captions = context.coordinator.captions
+        // Keep captions at their natural no-controls position; the transport bar
+        // may temporarily overlay them without shifting automatic or manual placement.
+        captions.controls = 0
         captions.picture = { [weak engine] view in
             guard let size = engine?.fittedSize, size.width > 0, size.height > 0 else { return view.bounds }
             return AVMakeRect(aspectRatio: size, insideRect: view.bounds)
@@ -364,7 +366,6 @@ struct CompatibleSurface: UIViewRepresentable {
         coordinator.owner = self
         if !session.isSpeedBoosted { coordinator.boostedByGesture = false }
         coordinator.updateGestures()
-        coordinator.captions.controls = controls
         coordinator.captions.update(session.active, session.prefs.style, session.entry?.order ?? .automatic)
     }
 

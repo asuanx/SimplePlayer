@@ -43,7 +43,6 @@ struct Player: View {
         }
     }
     private var showSidePanel: Bool { isLandscape && activeModal != nil }
-    private var hidesNavigationChrome: Bool { immersive || showSidePanel }
     private var sideDrawerWidth: CGFloat {
         guard containerWidth > 0 else { return 340 }
         let preferred = max(containerWidth * 0.45, 300)
@@ -69,39 +68,40 @@ struct Player: View {
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
-            HStack(spacing: 0) {
-                stage
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .accessibilityHidden(showSidePanel && voiceOver)
-                    .ignoresSafeArea(.keyboard)
-                if showSidePanel {
-                    SideDrawer(width: sideDrawerWidth, onDismiss: dismissDrawer) {
-                        drawerContent
-                    }
-                    .transition(reduceMotion ? .opacity : .move(edge: .trailing))
-                }
+            stage
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("playerStage")
+                .accessibilityHidden(showSidePanel && voiceOver)
+                .ignoresSafeArea(.keyboard)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background {
+            GeometryReader { proxy in
+                Color.clear
+                    .onAppear { containerWidth = proxy.size.width }
+                    .onChange(of: proxy.size.width) { _, width in containerWidth = width }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background {
-                GeometryReader { proxy in
-                    Color.clear
-                        .onAppear { containerWidth = proxy.size.width }
-                        .onChange(of: proxy.size.width) { _, width in containerWidth = width }
+        }
+        .overlay(alignment: .trailing) {
+            if showSidePanel {
+                SideDrawer(width: sideDrawerWidth, extendsToTopEdge: immersive, onDismiss: dismissDrawer) {
+                    drawerContent
                 }
+                .transition(reduceMotion ? .opacity : .move(edge: .trailing))
             }
         }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: showSidePanel)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .environment(\.colorScheme, .dark)
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(Color.black, for: .navigationBar)
         .toolbarBackground(.visible, for: .navigationBar)
         .toolbarColorScheme(.dark, for: .navigationBar)
-        .toolbar(hidesNavigationChrome ? .hidden : .visible, for: .navigationBar)
-        .statusBarHidden(hidesNavigationChrome)
+        .toolbar(immersive ? .hidden : .visible, for: .navigationBar)
+        .statusBarHidden(immersive)
         .toolbar {
-            if !hidesNavigationChrome {
+            if !immersive {
                 if session.reading || (confirmed && session.enabled) || mutedNotice {
                     ToolbarItem(placement: .principal) { playbackNotice }
                 }

@@ -726,12 +726,14 @@ struct StyleEditor: View {
                         .accessibilityIdentifier("captionOpacity")
                 }
                 Section {
-                    Slider(value: $prefs.style.elevation).accessibilityLabel("字幕位置")
+                    Slider(value: $prefs.style.elevation)
+                        .accessibilityLabel("字幕位置")
+                        .accessibilityIdentifier("captionElevation")
                 } header: {
                     let level = Int((prefs.style.elevation * 100).rounded())
                     Text(level == 0 ? "垂直位置 · 自动" : "垂直位置 · \(level)%")
                 } footer: {
-                    Text("自动位置优先使用竖屏下方黑边。横屏时，兼容播放在控件隐藏后下移字幕，系统播放会为控制条留出空间。")
+                    Text("自动位置优先使用竖屏下方的黑边。进度条出现或收起时，字幕位置保持不变。")
                 }
                 Button("恢复字幕默认值", role: .destructive) { reset = true }
                     .confirmationDialog("恢复字幕默认值？", isPresented: $reset, titleVisibility: .visible) {

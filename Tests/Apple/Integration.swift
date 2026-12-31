@@ -144,6 +144,25 @@ final class Integration: XCTestCase {
         XCTAssertTrue(overlay.bounds.contains(caption.frame))
         XCTAssertGreaterThan(caption.frame.maxY, withControlsMaxY + 40)
         XCTAssertGreaterThan(caption.frame.maxY, overlay.bounds.maxY - 22)
+        let landscapeAutoNoControls = caption.frame
+        var manualStyle = CaptionStyle()
+        manualStyle.elevation = 0.35
+        overlay.update([scene], manualStyle, .automatic)
+        overlay.layoutIfNeeded()
+        let landscapeManualNoControls = caption.frame
+        XCTAssertTrue(overlay.bounds.contains(landscapeManualNoControls))
+        XCTAssertLessThan(landscapeManualNoControls.minY, landscapeAutoNoControls.minY - 40)
+        overlay.setNeedsLayout()
+        overlay.layoutIfNeeded()
+        XCTAssertEqual(caption.frame, landscapeManualNoControls)
+        overlay.frame = CGRect(x: 0, y: 0, width: 402, height: 730)
+        overlay.picture = { _ in CGRect(x: 0, y: 252, width: 402, height: 226) }
+        overlay.update([scene], CaptionStyle(), .automatic)
+        overlay.layoutIfNeeded()
+        XCTAssertGreaterThan(caption.frame.minY, 478)
+        XCTAssertTrue(overlay.bounds.contains(caption.frame))
+        overlay.frame = CGRect(x: 0, y: 0, width: 812, height: 320)
+        overlay.picture = { $0.bounds }
         overlay.controls = 66
         var style = CaptionStyle()
         style.mode = .chinese

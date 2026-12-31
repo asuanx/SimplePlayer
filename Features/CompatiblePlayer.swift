@@ -69,7 +69,6 @@ struct CompatiblePlayer<CaptionsMenu: View, PlaybackMenu: View>: View {
                 CompatibleSurface(
                     engine: engine,
                     session: session,
-                    controls: showsControls ? 66 : 0,
                     immersive: immersive,
                     panelOpen: panelOpen,
                     locked: locked,
@@ -107,7 +106,7 @@ struct CompatiblePlayer<CaptionsMenu: View, PlaybackMenu: View>: View {
                         touch()
                     }
                 )
-                .ignoresSafeArea(.container, edges: (immersive && !panelOpen) ? .all : [])
+                .ignoresSafeArea(.container, edges: immersive ? .all : [])
 
                 if showsControls && session.phase != .loading {
                     if immersive && !panelOpen {

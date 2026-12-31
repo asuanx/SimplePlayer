@@ -186,8 +186,8 @@ final class CaptionOverlay: UIView {
         var activeControls = preview ? 0 : controls
         if !preview && isLandscape {
             if controls <= 4 {
-                // In landscape with hidden controls and auto-hidden Home Indicator,
-                // cap bottom safe-area inset while preserving clear margin above the home bar.
+                // Keep a compact, consistent bottom inset in landscape when no control
+                // reservation is applied so subtitles stay steady above the home bar.
                 insets.bottom = min(insets.bottom, 10)
             } else {
                 activeControls = CaptionLayout.effectiveLandscapeControls(

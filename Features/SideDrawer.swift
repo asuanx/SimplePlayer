@@ -1,12 +1,22 @@
 import SwiftUI
 
-/// Trailing split-pane panel for landscape playback settings.
-/// Sits alongside the video stage (never over it with a transparent hit blocker)
-/// so the full picture and subtitles remain visible on the leading side.
+/// Trailing overlay drawer for landscape playback settings.
+/// Overlays the trailing edge without squeezing the video stage or placing a
+/// transparent hit blocker over the leading video, so subtitles stay at their
+/// true size and position for accurate live judgment.
 struct SideDrawer<Content: View>: View {
     let width: CGFloat
+    var extendsToTopEdge = true
     let onDismiss: () -> Void
     @ViewBuilder let content: () -> Content
+
+    private var verticalEdges: Edge.Set {
+        extendsToTopEdge ? [.top, .bottom] : [.bottom]
+    }
+
+    private var backgroundEdges: Edge.Set {
+        extendsToTopEdge ? [.top, .bottom, .trailing] : [.bottom, .trailing]
+    }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -14,7 +24,7 @@ struct SideDrawer<Content: View>: View {
                 Rectangle()
                     .fill(Color(uiColor: .separator))
                     .frame(width: 0.5)
-                    .ignoresSafeArea(edges: [.top, .bottom])
+                    .ignoresSafeArea(edges: verticalEdges)
                 Button(action: onDismiss) {
                     Image(systemName: "chevron.compact.right")
                         .font(.title3.weight(.semibold))
@@ -28,7 +38,7 @@ struct SideDrawer<Content: View>: View {
             }
             .frame(width: 44)
             .frame(maxHeight: .infinity)
-            .background(Color(uiColor: .systemBackground), ignoresSafeAreaEdges: [.top, .bottom])
+            .background(Color(uiColor: .systemBackground), ignoresSafeAreaEdges: verticalEdges)
             .gesture(
                 DragGesture(minimumDistance: 24)
                     .onEnded { value in
@@ -43,7 +53,7 @@ struct SideDrawer<Content: View>: View {
         }
         .frame(width: width)
         .frame(maxHeight: .infinity)
-        .background(Color(uiColor: .systemBackground), ignoresSafeAreaEdges: [.top, .bottom, .trailing])
+        .background(Color(uiColor: .systemBackground), ignoresSafeAreaEdges: backgroundEdges)
         .shadow(color: .black.opacity(0.45), radius: 14, x: -4, y: 0)
         .environment(\.colorScheme, .dark)
         .accessibilityElement(children: .contain)
@@ -99,7 +109,7 @@ struct DrawerHeader: View {
             }
             .padding(.horizontal, 12)
             .frame(minHeight: 48)
-            .background(Color(uiColor: .systemBackground), ignoresSafeAreaEdges: [.top, .trailing])
+            .background(Color(uiColor: .systemBackground), ignoresSafeAreaEdges: [.trailing])
             Divider()
         }
     }

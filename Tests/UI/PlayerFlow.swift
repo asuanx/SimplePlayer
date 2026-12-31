@@ -217,12 +217,32 @@ final class PlayerFlow: XCTestCase {
         return toggle
     }
 
+    @MainActor private func assertSameFrame(_ actual: CGRect, _ expected: CGRect,
+                                            tolerance: CGFloat = 1.5,
+                                            _ message: String = "",
+                                            file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertEqual(actual.minX, expected.minX, accuracy: tolerance, "\(message) minX", file: file, line: line)
+        XCTAssertEqual(actual.minY, expected.minY, accuracy: tolerance, "\(message) minY", file: file, line: line)
+        XCTAssertEqual(actual.width, expected.width, accuracy: tolerance, "\(message) width", file: file, line: line)
+        XCTAssertEqual(actual.height, expected.height, accuracy: tolerance, "\(message) height", file: file, line: line)
+    }
+
+    @MainActor private func scrollDrawer(_ app: XCUIApplication) {
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.91, dy: 0.78))
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.91, dy: 0.24)))
+    }
+
     @MainActor func testNativeScenery() async throws {
         let app = scene("First Light.mp4")
         defer { setPortrait() }
         waitForReceiptToClear(app)
         XCTAssertFalse(app.sliders["brightness"].exists)
-        let textFrame = app.staticTexts["caption"].frame
+        let stage = app.otherElements["playerStage"]
+        XCTAssertTrue(stage.waitForExistence(timeout: 4))
+        let caption = app.staticTexts["caption"]
+        let textFrame = caption.frame
+        let portraitStageFrame = stage.frame
+        let portraitCueLabel = caption.label
         XCTAssertGreaterThan(textFrame.minY, app.frame.midY + app.frame.width * 9 / 32)
         XCTAssertLessThan(textFrame.maxY, app.frame.maxY - 42)
         capture("ui.wide")
@@ -230,12 +250,45 @@ final class PlayerFlow: XCTestCase {
         try await Task.sleep(for: .milliseconds(500))
         capture("ui.native-controls")
         XCTAssertTrue(app.buttons["进入全屏幕"].exists)
+        if caption.exists && caption.label == portraitCueLabel {
+            assertSameFrame(stage.frame, portraitStageFrame, "native portrait stage with controls")
+            assertSameFrame(caption.frame, textFrame, "native portrait caption with controls")
+        }
         XCUIDevice.shared.orientation = .landscapeLeft
         try await waitForOrientation(app, landscape: true)
         _ = app.buttons["进入全屏幕"].waitForNonExistence(timeout: 5)
-        XCTAssertTrue(app.staticTexts["caption"].exists)
+        XCTAssertTrue(caption.exists)
         XCTAssertGreaterThan(app.frame.width, app.frame.height)
         capture("ui.native-landscape")
+        // Opening the trailing overlay drawer in native landscape must keep the navigation bar,
+        // full stage geometry, and active subtitle frame unchanged.
+        var verifiedSameCue = false
+        for _ in 0..<2 where !verifiedSameCue {
+            XCTAssertTrue(caption.waitForExistence(timeout: 6))
+            let cueBefore = caption.label
+            let captionBefore = caption.frame
+            let stageBefore = stage.frame
+            app.buttons["captionsMenu"].tap()
+            let syncItem = app.buttons["同步和样式"]
+            XCTAssertTrue(syncItem.waitForExistence(timeout: 4))
+            syncItem.tap()
+            let collapse = app.buttons["collapseSideDrawer"]
+            XCTAssertTrue(collapse.waitForExistence(timeout: 5))
+            XCTAssertTrue(app.buttons["captionsMenu"].exists)
+            assertSameFrame(stage.frame, stageBefore, "native landscape stage while drawer open")
+            let sameDuring = caption.exists && caption.label == cueBefore
+            if sameDuring {
+                assertSameFrame(caption.frame, captionBefore, "native landscape caption while drawer open")
+            }
+            collapse.tap()
+            XCTAssertTrue(collapse.waitForNonExistence(timeout: 4))
+            assertSameFrame(stage.frame, stageBefore, "native landscape stage after drawer closed")
+            if sameDuring && caption.exists && caption.label == cueBefore {
+                assertSameFrame(caption.frame, captionBefore, "native landscape caption after drawer closed")
+                verifiedSameCue = true
+            }
+        }
+        XCTAssertTrue(verifiedSameCue)
     }
 
     @MainActor func testNativeInteractions() async throws {
@@ -421,15 +474,28 @@ final class PlayerFlow: XCTestCase {
     @MainActor func testCompatibleScenery() async throws {
         let app = scene("First Light.mkv", force: true)
         defer { setPortrait() }
+        let stage = app.otherElements["playerStage"]
+        XCTAssertTrue(stage.waitForExistence(timeout: 4))
         let toggle = pauseCompatible(app)
         let timeline = app.sliders["compatTimeline"]
         // Paused controls auto-hide so users can view frames cleanly.
         XCTAssertTrue(timeline.waitForNonExistence(timeout: 8))
+        let caption = app.staticTexts["caption"]
+        XCTAssertTrue(caption.exists)
+        let portraitCue = caption.label
+        let portraitHiddenCaption = caption.frame
+        let portraitHiddenStage = stage.frame
         _ = ensureCompatibleControls(app)
+        XCTAssertTrue(caption.exists)
+        XCTAssertEqual(caption.label, portraitCue)
+        assertSameFrame(stage.frame, portraitHiddenStage, "compatible portrait stage with controls")
+        assertSameFrame(caption.frame, portraitHiddenCaption, "compatible portrait caption with controls")
         capture("ui.compat-controls")
         // Scrub to second cue, hide controls, then confirm double-tap ±10 s does NOT reveal controls.
         timeline.adjust(toNormalizedSliderPosition: 0.75)
-        let later = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "第一缕阳光")).firstMatch
+        let later = app.staticTexts.matching(
+            NSPredicate(format: "identifier == %@ AND label CONTAINS %@", "caption", "第一缕阳光")
+        ).firstMatch
         XCTAssertTrue(later.waitForExistence(timeout: 6))
         if timeline.exists {
             tapPicture(app)
@@ -438,7 +504,9 @@ final class PlayerFlow: XCTestCase {
         if timeline.exists {
             XCTAssertTrue(timeline.waitForNonExistence(timeout: 5))
         }
-        let earlier = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "天亮时")).firstMatch
+        let earlier = app.staticTexts.matching(
+            NSPredicate(format: "identifier == %@ AND label CONTAINS %@", "caption", "天亮时")
+        ).firstMatch
         for _ in 0..<2 {
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.18, dy: 0.30)).doubleTap()
             if earlier.waitForExistence(timeout: 5) { break }
@@ -465,9 +533,21 @@ final class PlayerFlow: XCTestCase {
         XCTAssertTrue(app.buttons["captionsMenu"].waitForExistence(timeout: 4))
         XCTAssertTrue(app.buttons["compatBack"].exists)
         capture("ui.compat-fullscreen")
-        // Verify landscape settings open inside the right half-screen split drawer,
-        // keeping the full video and subtitle visible on the leading half.
-        _ = revealFreshCompatibleControls(app)
+        // Still paused on the first cue: controls hide/show must not shift caption or stage geometry.
+        XCTAssertTrue(earlier.exists)
+        let landscapeCue = earlier.label
+        let landscapeControlsCaption = earlier.frame
+        let landscapeControlsStage = stage.frame
+        XCTAssertTrue(timeline.waitForNonExistence(timeout: 8))
+        XCTAssertTrue(earlier.exists)
+        XCTAssertEqual(earlier.label, landscapeCue)
+        assertSameFrame(stage.frame, landscapeControlsStage, "compatible landscape stage when controls hide")
+        assertSameFrame(earlier.frame, landscapeControlsCaption, "compatible landscape caption when controls hide")
+        XCTAssertGreaterThan(earlier.frame.maxY, app.frame.maxY - 28)
+        // Verify landscape settings overlay the trailing edge without squeezing video stage or shifting captions.
+        _ = ensureCompatibleControls(app)
+        assertSameFrame(stage.frame, landscapeControlsStage, "compatible landscape stage when controls reappear")
+        assertSameFrame(earlier.frame, landscapeControlsCaption, "compatible landscape caption when controls reappear")
         let captionsMenu = app.buttons["captionsMenu"]
         if !captionsMenu.exists { XCTAssertTrue(captionsMenu.waitForExistence(timeout: 4)) }
         captionsMenu.tap()
@@ -480,12 +560,17 @@ final class PlayerFlow: XCTestCase {
         XCTAssertTrue(drawerTitle.waitForExistence(timeout: 3))
         XCTAssertEqual(drawerTitle.label, "同步和样式")
         XCTAssertGreaterThan(collapse.frame.minX, app.frame.width * 0.35)
-        let splitCaption = app.staticTexts["caption"]
-        XCTAssertTrue(splitCaption.exists)
-        XCTAssertLessThanOrEqual(splitCaption.frame.maxX, collapse.frame.minX + 4)
+        XCTAssertTrue(earlier.exists)
+        XCTAssertEqual(earlier.label, landscapeCue)
+        assertSameFrame(stage.frame, landscapeControlsStage, "compatible landscape stage while drawer open")
+        assertSameFrame(earlier.frame, landscapeControlsCaption, "compatible landscape caption while drawer open")
         // Direct tap on the leading video pane dismisses the drawer without a transparent overlay.
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.22, dy: 0.45)).tap()
         XCTAssertTrue(collapse.waitForNonExistence(timeout: 4))
+        XCTAssertTrue(earlier.exists)
+        XCTAssertEqual(earlier.label, landscapeCue)
+        assertSameFrame(stage.frame, landscapeControlsStage, "compatible landscape stage after drawer closed")
+        assertSameFrame(earlier.frame, landscapeControlsCaption, "compatible landscape caption after drawer closed")
         // Verify fullscreen lock hides controls and unlocks cleanly.
         _ = revealFreshCompatibleControls(app)
         let lockButton = app.buttons["lockScreen"]
@@ -513,6 +598,44 @@ final class PlayerFlow: XCTestCase {
         }
         try await Task.sleep(for: .milliseconds(350))
         capture("ui.compat-revealed")
+        // Pause and verify manual vertical elevation adjusted in the overlay drawer stays exact
+        // after closing the drawer and toggling controls.
+        _ = pauseCompatible(app)
+        if !caption.exists {
+            ensureCompatibleControls(app).adjust(toNormalizedSliderPosition: 0.05)
+            XCTAssertTrue(caption.waitForExistence(timeout: 6))
+        }
+        let manualCue = caption.label
+        let manualAutoFrame = caption.frame
+        let manualStageFrame = stage.frame
+        _ = revealFreshCompatibleControls(app)
+        if !captionsMenu.exists { XCTAssertTrue(captionsMenu.waitForExistence(timeout: 4)) }
+        captionsMenu.tap()
+        if !syncItem.exists { XCTAssertTrue(syncItem.waitForExistence(timeout: 4)) }
+        syncItem.tap()
+        XCTAssertTrue(collapse.waitForExistence(timeout: 5))
+        let openStyle = app.buttons["openCaptionStyle"]
+        for _ in 0..<4 where !openStyle.exists || !openStyle.isHittable { scrollDrawer(app) }
+        XCTAssertTrue(openStyle.waitForExistence(timeout: 4))
+        openStyle.tap()
+        let elevationSlider = app.sliders["captionElevation"]
+        for _ in 0..<4 where !elevationSlider.exists || !elevationSlider.isHittable { scrollDrawer(app) }
+        XCTAssertTrue(elevationSlider.waitForExistence(timeout: 5))
+        elevationSlider.adjust(toNormalizedSliderPosition: 0.35)
+        try await Task.sleep(for: .milliseconds(250))
+        XCTAssertTrue(caption.exists)
+        XCTAssertEqual(caption.label, manualCue)
+        let raisedFrame = caption.frame
+        XCTAssertLessThan(raisedFrame.minY, manualAutoFrame.minY - 20)
+        assertSameFrame(stage.frame, manualStageFrame, "compatible landscape stage during manual elevation")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.22, dy: 0.45)).tap()
+        XCTAssertTrue(collapse.waitForNonExistence(timeout: 4))
+        assertSameFrame(stage.frame, manualStageFrame, "compatible landscape stage after manual elevation drawer closed")
+        assertSameFrame(caption.frame, raisedFrame, "manual elevation caption after drawer closed")
+        _ = ensureCompatibleControls(app)
+        assertSameFrame(caption.frame, raisedFrame, "manual elevation caption with controls shown")
+        XCTAssertTrue(timeline.waitForNonExistence(timeout: 8))
+        assertSameFrame(caption.frame, raisedFrame, "manual elevation caption after controls hide")
         let full = app.buttons["compatFullscreen"]
         if full.exists { _ = full.waitForNonExistence(timeout: 5) }
         if !full.exists { tapPicture(app) }
