@@ -76,7 +76,7 @@ import Observation
     private var interrupted = false
     private var resuming: Task<Void, Never>?
     private var reactivating: UUID?
-    private(set) var source: Entry?
+    @ObservationIgnored private(set) var source: Entry?
     private var lastOpen: (url: URL?, restore: Entry?, copy: Bool, forceVLC: Bool, fromStart: Bool)?
 
     private var currentScreen: UIScreen {
@@ -444,7 +444,8 @@ import Observation
             finishPlayback()
             return
         }
-        if engine.length > 0 && duration != engine.length { duration = engine.length }
+        let currentLength = engine.length
+        if currentLength > 0 && duration != currentLength { duration = currentLength }
         if let resume = startPosition {
             if !requestedPlay, engine is CompatibleEngine {
                 if engine.playing { engine.pause() }
@@ -910,10 +911,12 @@ import Observation
     }
 
     func changeBrightness(_ new: Double) {
+        let clamped = min(1, max(0, new))
+        guard originalBrightness == nil || abs(clamped - brightness) > 0.002 else { return }
         let screen = currentScreen
         if originalBrightness == nil { originalBrightness = screen.brightness }
-        brightness = min(1, max(0, new))
-        screen.brightness = CGFloat(brightness)
+        brightness = clamped
+        screen.brightness = CGFloat(clamped)
     }
 
     func suspendBrightnessForBackground() {

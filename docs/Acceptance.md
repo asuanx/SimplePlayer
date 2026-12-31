@@ -2,6 +2,26 @@
 
 执行 Scripts/check.ps1、Scripts/test.sh，真机安装流程见 [Build.md](Build.md)。下表区分 Windows 逻辑、iPhone 模拟器和实机。各文件路径相对仓库根目录。
 
+## 2026-12-31 兼容播放的单击与双击
+
+本节更新下方上一版的手势方案。单击不再先显示控件再回滚，也移除了 360 ms 按钮保护。实现见 `Features/CompatibleSurface.swift`、`Features/CompatiblePlayer.swift`、`Playback/Rules.swift`。
+
+|编号|已验证范围|未验证和复现方法|
+|---|---|---|
+|P02、U02|Windows 用 `Tests/Core/Regression.swift` 验证 149 ms 不提交、150 ms 到期、151 ms 补交逾期单击，以及距离、拖动取消、同侧连跳和关闭增强手势。另用临时 Swift 程序直接运行 `CompatibleTapMachine`，两种初始显隐 × 左中右 × 0 至 300 ms 逐毫秒 × 第二击按住 30、80、180、300 ms，共 7,224 组通过。恰好 150 ms 时这组模拟先送第二次按下。|测试是逻辑模拟，未测 UIKit 事件分派和屏幕帧。用合成 MKV/AVI 在显示和隐藏状态下分别录制单击与双击，逐帧检查顶栏、进度条和中央按钮。已识别双击应只出现操作反馈。慢于判定窗口的两击可能分别触发显隐。另核对 4 秒自动隐藏临界点、快速打开菜单和拖动滑块。|
+|R01、B01、U03|[Windows 检查日志](Evidence/windows-tap-window.log)记录 `pwsh -File Scripts/check.ps1` 通过，含 1,773 项核心断言、文件替身、资源、脚本和合成视频。另通过 `git diff --check`，委托书与需求副本 SHA-256 一致。|本次未运行 GitHub Actions、Xcode 编译、模拟器或真机验证。Mac 上用 `bash Scripts/test.sh` 复测 `testCompatibleScenery`，用 `bash Scripts/display-check.sh` 和 `bash Scripts/device-build.sh` 复查小屏和无签名构建。|
+
+## 2026-12-31 兼容播放单击响应、刷新和小屏布局
+
+本节对应 `13cd040` 之上的本地改动。Windows 已运行 `pwsh -File Scripts/check.ps1` 和 `git diff --check`，见[本轮日志](Evidence/windows-player-response.log)。未运行 GitHub Actions、Xcode 编译、模拟器或真机测试。下方旧版云端结果不覆盖本次改动。
+
+|编号|本轮实现与验证|待验证和复现步骤|
+|---|---|---|
+|P02、U02|兼容播放在抬手时切换顶栏与进度条，去掉等待双击失败和额外 320 ms 任务。显隐动画为 120 ms，开启减少动态效果后关闭。双击可能短暂看到控件切换，识别后恢复原显隐状态。Windows 核心断言覆盖首击、双击恢复、防重、取消和中央按钮间隔边界。|用合成 MKV 和 AVI 在播放及暂停时点按，录下抬手至控件首次可见的时间。首击附近的中央单键、锁或返回区域有 360 ms 双击保护，检查立即拖进度、点菜单及全屏。复测连续同侧跳转、长按、滑动、捏合、锁屏、4 秒收起、关闭增强手势及 AVKit 原生操作。|
+|P01、A03、A05|稳定播放时兼容引擎约每秒复核字幕轨、视频尺寸及已知片长。保留原有播放时钟，画面尺寸在旋转或切换填充时即时检查。亮度提示独立刷新，横滑预览按显示秒数更新。四种格式的 FFmpeg 解码、定位、2 倍速和三个合成场景通过，截断片被拒绝。|实机检查首帧、字幕同步、长片和连续拖动，用 Instruments 记录主线程耗时与掉帧。未测量本次性能改善幅度。|
+|U03、S03、S04|顶栏和播放控制限制最大字号，抽屉标题与操作并排布局，时间和字幕微调行宽度不足时换行。已更新 `Tests/UI/PlayerFlow.swift` 的 `testCompatibleScenery`，检查中央双击先播放再暂停及控件显隐。|在 Mac 执行 `bash Scripts/test.sh`、`bash Scripts/display-check.sh` 和 `bash Scripts/device-build.sh`。复测小屏横竖屏、大字、VoiceOver、抽屉键盘、字幕和画面位置。|
+|R01、B01、F01|Swift 5 模式通过 1,766 项核心断言和合成文件测试。委托书一致性、209 条中文目录、字体与依赖哈希、资源、脚本、工作流及 UI 用例引用检查通过。|Windows 的 Swift 语法解析未覆盖 Apple 框架类型检查。未签名或分发。|
+
 ## 2026-12-31 字幕位置稳定与右侧浮层抽屉改造（本地工作区）
 
 本节对应 `0d36ab2` 之上的未提交本地工作区改动。兼容路径的 `CompatibleSurface` 将 `CaptionOverlay.controls` 固定为 `0`，解除进度条显隐与字幕排版及安全区预留的关联，底栏出现时暂时覆盖，自动与手动位置均不跳动。横屏取消 `HStack` 分栏，保持 `Player.stage` 为完整尺寸的单一视图并独立忽略键盘安全区，通过 `.overlay(alignment: .trailing)` 覆盖 `SideDrawer`（抽屉自身响应键盘，并按 `immersive` 控制是否延伸至顶部），打开抽屉不再隐藏原生导航栏或状态栏，也不改变 `CompatiblePlayer` 的容器安全区忽略策略。原生 `NativeSurface` 保持稳定的 66/70 pt 底部预留与全部系统交互，竖屏面板维持系统 sheet。同步更新字幕位置提示文案、209 条简中目录与 `Regression.swift`、`Integration.swift`、`PlayerFlow.swift` 断言，比较同一句字幕与 `playerStage` 在进度条显隐、抽屉开关前中后及手动位置下的真实 `frame`。

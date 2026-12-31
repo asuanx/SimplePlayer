@@ -61,6 +61,7 @@ struct CompatiblePlayer<CaptionsMenu: View, PlaybackMenu: View>: View {
     private var keepsControls: Bool { voiceOver || switchControl || dragging }
     private var showsControls: Bool { !locked && !panelOpen && (transportState.visible || keepsControls) }
     private var motion: Animation? { reduceMotion ? nil : .easeOut(duration: 0.18) }
+    private var tapMotion: Animation? { reduceMotion ? nil : .easeOut(duration: 0.12) }
 
     var body: some View {
         GeometryReader { geometry in
@@ -72,30 +73,43 @@ struct CompatiblePlayer<CaptionsMenu: View, PlaybackMenu: View>: View {
                     immersive: immersive,
                     panelOpen: panelOpen,
                     locked: locked,
+                    controlsVisible: transportState.visible,
                     isJumpActive: jumpDelta != 0,
                     jumpDirection: jumpDelta,
-                    tapped: {
+                    tapped: { targetVisible in
                         menuGrace = false
-                        transportState.toggle()
+                        withAnimation(tapMotion) {
+                            transportState.setVisible(targetVisible)
+                        }
                     },
                     tappedWhileLocked: {
                         showLockHint = true
                         lockHintToken += 1
                     },
                     tappedWhilePanelOpen: onDismissPanel,
+                    activitySnapshot: { transportState.activity },
                     bumpIfVisible: { transportState.bumpIfVisible() },
                     adjusting: { adjusting = $0 },
                     jumped: { delta in
                         jumpDelta = (jumpDelta == 0 || (jumpDelta > 0) != (delta > 0)) ? delta : jumpDelta + delta
                         jumpToken += 1
                     },
-                    centerToggled: {
-                        centerFlashPlaying = session.playing
+                    centerToggled: { playingAfterToggle in
+                        centerFlashPlaying = playingAfterToggle
                         centerFlashToken += 1
                     },
                     scrubbing: { target, delta in
-                        scrubTarget = target
-                        scrubDelta = delta
+                        guard let target else {
+                            if scrubTarget != nil { scrubTarget = nil }
+                            if scrubDelta != 0 { scrubDelta = 0 }
+                            return
+                        }
+                        let newDeltaSec = Int((Double(delta) / 1000).rounded())
+                        let oldDeltaSec = Int((Double(scrubDelta) / 1000).rounded())
+                        if scrubTarget == nil || (target / 1000) != ((scrubTarget ?? -1000) / 1000) || newDeltaSec != oldDeltaSec {
+                            scrubTarget = target
+                            scrubDelta = delta
+                        }
                     },
                     fillToggled: { filled in
                         fillToast = filled ? "填充画面" : "适应画面"
@@ -147,7 +161,6 @@ struct CompatiblePlayer<CaptionsMenu: View, PlaybackMenu: View>: View {
             }
             .foregroundStyle(.white)
             .tint(.white)
-            .animation(motion, value: showsControls)
             .animation(motion, value: locked)
             .animation(motion, value: showLockHint)
         }
@@ -178,7 +191,9 @@ struct CompatiblePlayer<CaptionsMenu: View, PlaybackMenu: View>: View {
             do { try await Task.sleep(for: .seconds(delay)) } catch { return }
             if !keepsControls && !panelOpen && !locked && session.phase != .loading {
                 menuGrace = false
-                transportState.hide()
+                withAnimation(motion) {
+                    transportState.hide()
+                }
             }
         }
         .task(id: jumpToken) {
@@ -248,6 +263,8 @@ struct CompatiblePlayer<CaptionsMenu: View, PlaybackMenu: View>: View {
                 } label: {
                     Text(speedLabel(session.rate))
                         .font(.footnote.monospacedDigit().weight(.semibold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
                         .padding(.horizontal, 8)
                         .frame(minWidth: 44, minHeight: 44)
                         .contentShape(Rectangle())
@@ -266,7 +283,9 @@ struct CompatiblePlayer<CaptionsMenu: View, PlaybackMenu: View>: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .layoutPriority(1)
         }
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
         .padding(.horizontal, 12)
         .padding(.top, 8)
         .padding(.bottom, 16)
@@ -296,6 +315,7 @@ struct CompatiblePlayer<CaptionsMenu: View, PlaybackMenu: View>: View {
                 .padding(.leading, 16)
                 .padding(.bottom, bottomInset)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: verticalAlignment)
+                .dynamicTypeSize(...DynamicTypeSize.xxLarge)
                 .transition(.opacity)
             }
         } else if showsControls {
@@ -320,17 +340,20 @@ struct CompatiblePlayer<CaptionsMenu: View, PlaybackMenu: View>: View {
             .padding(.leading, 16)
             .padding(.bottom, bottomInset)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: verticalAlignment)
+            .dynamicTypeSize(...DynamicTypeSize.xxLarge)
             .transition(.opacity)
         }
     }
 
     @ViewBuilder private var hudOverlay: some View {
-        let topHudOffset: CGFloat = (immersive && showsControls) ? 68 : (immersive ? 18 : 14)
+        let topHudOffset: CGFloat = (immersive && showsControls) ? 72 : (immersive ? 18 : 14)
         ZStack {
             if session.isSpeedBoosted {
                 VStack {
                     Label("\(speedLabel(session.boostedRate)) 倍速播放中", systemImage: "forward.fill")
                         .font(.subheadline.weight(.semibold).monospacedDigit())
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
                         .padding(.horizontal, 16)
                         .padding(.vertical, 9)
                         .background(.regularMaterial, in: Capsule())
@@ -343,6 +366,8 @@ struct CompatiblePlayer<CaptionsMenu: View, PlaybackMenu: View>: View {
                 VStack {
                     Text(fillToast)
                         .font(.subheadline.weight(.semibold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
                         .padding(.horizontal, 16)
                         .padding(.vertical, 9)
                         .background(.regularMaterial, in: Capsule())
@@ -358,19 +383,19 @@ struct CompatiblePlayer<CaptionsMenu: View, PlaybackMenu: View>: View {
                 VStack(spacing: 4) {
                     Text("\(playbackTime(target)) / \(playbackTime(session.duration))")
                         .font(.headline.monospacedDigit())
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
                     Text("\(sign)\(deltaSeconds) 秒")
                         .font(.subheadline.monospacedDigit())
                         .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
                 .padding(.horizontal, 18)
                 .padding(.vertical, 12)
                 .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 .allowsHitTesting(false)
             } else if adjusting {
-                Label("\(Int((session.brightness * 100).rounded()))%", systemImage: "sun.max.fill")
-                    .font(.headline.monospacedDigit())
-                    .padding(.horizontal, 16).padding(.vertical, 10)
-                    .background(.regularMaterial, in: Capsule())
+                BrightnessHUD(session: session)
                     .allowsHitTesting(false)
             } else if jumpDelta != 0 {
                 let forward = jumpDelta > 0
@@ -379,6 +404,8 @@ struct CompatiblePlayer<CaptionsMenu: View, PlaybackMenu: View>: View {
                     if forward { Spacer() }
                     Label(forward ? "+\(jumpDelta) 秒" : "\(jumpDelta) 秒", systemImage: symbol)
                         .font(.headline.monospacedDigit())
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
                         .padding(.horizontal, 16).padding(.vertical, 10)
                         .background(.regularMaterial, in: Capsule())
                         .padding(.horizontal, 32)
@@ -393,6 +420,7 @@ struct CompatiblePlayer<CaptionsMenu: View, PlaybackMenu: View>: View {
                     .allowsHitTesting(false)
             }
         }
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
     }
 
     private var transport: some View {
@@ -401,6 +429,7 @@ struct CompatiblePlayer<CaptionsMenu: View, PlaybackMenu: View>: View {
             playButton
             TenSecondJump(session: session, forward: true, onSeek: touch)
         }
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
         .buttonStyle(.plain)
         .shadow(color: .black.opacity(0.7), radius: 5, y: 1)
     }
@@ -426,12 +455,30 @@ struct CompatiblePlayer<CaptionsMenu: View, PlaybackMenu: View>: View {
 
     private func touch() {
         menuGrace = false
-        transportState.reveal()
+        withAnimation(tapMotion) {
+            transportState.reveal()
+        }
     }
 
     private func touchTopBar() {
         menuGrace = true
-        transportState.reveal()
+        withAnimation(tapMotion) {
+            transportState.reveal()
+        }
+    }
+}
+
+/// Isolate brightness observation so vertical brightness panning refreshes only
+/// this HUD pill instead of invalidating the full player surface and top bar.
+private struct BrightnessHUD: View {
+    let session: Session
+
+    var body: some View {
+        Label("\(Int((session.brightness * 100).rounded()))%", systemImage: "sun.max.fill")
+            .font(.headline.monospacedDigit())
+            .lineLimit(1)
+            .padding(.horizontal, 16).padding(.vertical, 10)
+            .background(.regularMaterial, in: Capsule())
     }
 }
 
@@ -516,17 +563,17 @@ private struct TopBarHost<Content: View>: UIViewControllerRepresentable {
         activity += 1
     }
 
+    func setVisible(_ next: Bool) {
+        if next { reveal() }
+        else { visible = false }
+    }
+
     func bumpIfVisible() {
         if visible { activity += 1 }
     }
 
     func hide() {
         visible = false
-    }
-
-    func toggle() {
-        if visible { visible = false }
-        else { reveal() }
     }
 }
 
@@ -595,6 +642,7 @@ private struct CompatibleProgress: View {
             .accessibilityIdentifier("compatFullscreen")
         }
         .font(.footnote.monospacedDigit().weight(.medium))
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
         .lineLimit(1).minimumScaleFactor(0.7)
         .padding(.leading, 18).padding(.trailing, 10).padding(.bottom, 6)
         .padding(.top, 12)

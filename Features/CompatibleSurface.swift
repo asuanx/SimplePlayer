@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import AVFoundation
 
 /// Attach recognizers directly to our own decoder host, never to an AVKit view
@@ -9,15 +10,17 @@ struct CompatibleSurface: UIViewRepresentable {
     let immersive: Bool
     let panelOpen: Bool
     let locked: Bool
+    let controlsVisible: Bool
     let isJumpActive: Bool
     let jumpDirection: Int
-    let tapped: () -> Void
+    let tapped: (Bool) -> Void
     let tappedWhileLocked: () -> Void
     let tappedWhilePanelOpen: () -> Void
+    let activitySnapshot: () -> Int
     let bumpIfVisible: () -> Void
     let adjusting: (Bool) -> Void
     let jumped: (Int) -> Void
-    let centerToggled: () -> Void
+    let centerToggled: (Bool) -> Void
     let scrubbing: (Int?, Int) -> Void
     let fillToggled: (Bool) -> Void
     let leaveFullscreen: () -> Void
@@ -33,25 +36,27 @@ struct CompatibleSurface: UIViewRepresentable {
         private var scrubStart = 0
         private var scrubTarget = 0
         private var pinchHandled = false
+        private var tapMachine = CompatibleTapMachine()
         private var pendingSingleTap: Task<Void, Never>?
-        private var lastDoubleTap = Date.distantPast
+        private var armedActivity: Int?
         var boostedByGesture = false
 
-        private lazy var doubleTap = UITapGestureRecognizer(target: self, action: #selector(handleDoubleTap(_:)))
         private lazy var longPress = UILongPressGestureRecognizer(target: self, action: #selector(handleLongPress(_:)))
         private lazy var pan = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
         private lazy var pinch = UIPinchGestureRecognizer(target: self, action: #selector(handlePinch(_:)))
 
         init(_ owner: CompatibleSurface) { self.owner = owner }
 
-        func install(on host: UIControl) {
-            // Use UIControl.touchUpInside for reliable tap delivery inside SwiftUI on iOS 17–27,
-            // paired with a short cancelable deferral so double-tap never flashes controls.
-            host.addTarget(self, action: #selector(handleTouchUp(_:forEvent:)), for: .touchUpInside)
+        private var nowMs: Int { Int((CACurrentMediaTime() * 1000).rounded()) }
 
-            doubleTap.numberOfTapsRequired = 2
-            doubleTap.delaysTouchesEnded = true
-            doubleTap.delegate = self
+        func install(on host: UIControl) {
+            // Drive single- and double-tap directly from UIControl touch events using
+            // a short 150 ms up-to-down window so recognized double-taps freeze Tap 1
+            // before controls ever flash, without UIKit's longer multi-tap wait.
+            host.addTarget(self, action: #selector(handleTouchDown(_:forEvent:)), for: .touchDown)
+            host.addTarget(self, action: #selector(handleTouchDrag(_:forEvent:)), for: [.touchDragInside, .touchDragOutside])
+            host.addTarget(self, action: #selector(handleTouchUp(_:forEvent:)), for: .touchUpInside)
+            host.addTarget(self, action: #selector(handleTouchCancel(_:)), for: [.touchUpOutside, .touchCancel])
 
             longPress.minimumPressDuration = 0.40
             longPress.allowableMovement = 20
@@ -62,26 +67,31 @@ struct CompatibleSurface: UIViewRepresentable {
 
             pinch.delegate = self
 
-            for recognizer in [doubleTap, longPress, pan, pinch] {
+            for recognizer in [longPress, pan, pinch] {
                 host.addGestureRecognizer(recognizer)
             }
             updateGestures()
         }
 
-        func cancelPendingTap() {
+        private func cancelPendingTimer() {
             pendingSingleTap?.cancel()
             pendingSingleTap = nil
+            armedActivity = nil
+        }
+
+        func cancelTap() {
+            cancelPendingTimer()
+            tapMachine.cancel()
         }
 
         func updateGestures() {
             let interactive = !owner.locked && !owner.panelOpen
             let enhanced = owner.session.prefs.gestures && interactive
-            doubleTap.isEnabled = enhanced
             longPress.isEnabled = enhanced
             pan.isEnabled = interactive && (owner.session.prefs.gestures || owner.immersive)
             pinch.isEnabled = enhanced
             if !interactive {
-                cancelPendingTap()
+                cancelTap()
                 cancelPan()
                 if boostedByGesture {
                     boostedByGesture = false
@@ -92,59 +102,128 @@ struct CompatibleSurface: UIViewRepresentable {
             }
         }
 
+        @objc private func handleTouchDown(_ sender: UIControl, forEvent event: UIEvent) {
+            guard !owner.session.isSpeedBoosted else {
+                cancelTap()
+                return
+            }
+            guard !owner.locked, !owner.panelOpen else { return }
+            let activeTouches = event.allTouches?.filter { $0.phase != .ended && $0.phase != .cancelled } ?? []
+            guard activeTouches.count <= 1, let touch = activeTouches.first ?? event.allTouches?.first else {
+                cancelTap()
+                return
+            }
+            let point = touch.location(in: sender)
+            let previousArmed = armedActivity
+            switch tapMachine.touchDown(x: Double(point.x), y: Double(point.y), at: nowMs) {
+            case .none:
+                break
+            case .cancelPendingSingleTap:
+                cancelPendingTimer()
+            case let .commitExpiredSingleTap(targetVisible):
+                cancelPendingTimer()
+                if previousArmed == nil || owner.activitySnapshot() == previousArmed,
+                   owner.session.engine === owner.engine {
+                    owner.tapped(targetVisible)
+                }
+            }
+            if tapMachine.isTrackingFirst {
+                owner.bumpIfVisible()
+            }
+        }
+
+        @objc private func handleTouchDrag(_ sender: UIControl, forEvent event: UIEvent) {
+            guard let touch = event.allTouches?.first else { return }
+            let point = touch.location(in: sender)
+            tapMachine.touchMoved(x: Double(point.x), y: Double(point.y))
+        }
+
+        @objc private func handleTouchCancel(_ sender: UIControl) {
+            cancelTap()
+        }
+
         @objc private func handleTouchUp(_ sender: UIControl, forEvent event: UIEvent) {
-            cancelPendingTap()
-            guard !owner.session.isSpeedBoosted,
-                  Date().timeIntervalSince(lastDoubleTap) > 0.08 else { return }
+            guard !owner.session.isSpeedBoosted else {
+                cancelTap()
+                return
+            }
             if owner.panelOpen {
+                cancelTap()
                 owner.tappedWhilePanelOpen()
                 return
             }
             if owner.locked {
+                cancelTap()
                 owner.tappedWhileLocked()
                 return
             }
-            // During active jump HUD, tapping the same side stacks another skip immediately.
-            if owner.isJumpActive, owner.session.prefs.gestures,
-               sender.bounds.width > 0,
-               let touch = event.allTouches?.first {
-                let ratio = touch.location(in: sender).x / sender.bounds.width
-                if ratio < 0.35 && owner.jumpDirection < 0 {
-                    performSkip(forward: false)
-                    return
-                }
-                if ratio > 0.65 && owner.jumpDirection > 0 {
-                    performSkip(forward: true)
-                    return
-                }
-            }
-            guard doubleTap.isEnabled else {
-                owner.tapped()
+            guard let touch = event.allTouches?.first else {
+                cancelTap()
                 return
             }
-            pendingSingleTap = Task { @MainActor [weak self] in
-                do { try await Task.sleep(for: .milliseconds(320)) } catch { return }
-                guard let self, !Task.isCancelled else { return }
-                self.pendingSingleTap = nil
-                guard !self.owner.locked, !self.owner.panelOpen, !self.owner.session.isSpeedBoosted else { return }
-                self.owner.tapped()
-            }
-        }
-
-        @objc private func handleDoubleTap(_ gesture: UITapGestureRecognizer) {
-            cancelPendingTap()
-            lastDoubleTap = Date()
-            guard !owner.locked, !owner.panelOpen, !owner.session.isSpeedBoosted,
-                  let host = gesture.view, host.bounds.width > 0 else { return }
-            let ratio = gesture.location(in: host).x / host.bounds.width
-            if ratio < 0.35 {
-                performSkip(forward: false)
-            } else if ratio > 0.65 {
-                performSkip(forward: true)
-            } else {
-                owner.session.toggle()
-                owner.centerToggled()
-                owner.bumpIfVisible()
+            let point = touch.location(in: sender)
+            let action = tapMachine.touchUp(
+                x: Double(point.x),
+                y: Double(point.y),
+                width: Double(sender.bounds.width),
+                at: nowMs,
+                enhanced: owner.session.prefs.gestures,
+                controlsVisible: owner.controlsVisible,
+                isJumpActive: owner.isJumpActive,
+                jumpDirection: owner.jumpDirection
+            )
+            switch action {
+            case .none:
+                break
+            case let .singleTap(targetVisible):
+                cancelPendingTimer()
+                owner.tapped(targetVisible)
+            case let .armSingleTapTimer(delayMs):
+                cancelPendingTimer()
+                let expectedActivity = owner.activitySnapshot()
+                armedActivity = expectedActivity
+                pendingSingleTap = Task { @MainActor [weak self] in
+                    var sleepMs = delayMs
+                    while sleepMs > 0 {
+                        do { try await Task.sleep(for: .milliseconds(sleepMs)) } catch { return }
+                        guard let self, !Task.isCancelled else { return }
+                        guard !self.owner.locked, !self.owner.panelOpen,
+                              !self.owner.session.isSpeedBoosted,
+                              self.owner.session.engine === self.owner.engine,
+                              self.owner.activitySnapshot() == expectedActivity else {
+                            self.cancelTap()
+                            return
+                        }
+                        let now = self.nowMs
+                        if let targetVisible = self.tapMachine.timerFired(at: now) {
+                            self.pendingSingleTap = nil
+                            self.armedActivity = nil
+                            self.owner.tapped(targetVisible)
+                            return
+                        }
+                        guard let remaining = self.tapMachine.remainingWindowMs(at: now), remaining > 0 else {
+                            self.pendingSingleTap = nil
+                            self.armedActivity = nil
+                            return
+                        }
+                        sleepMs = remaining
+                    }
+                }
+            case let .doubleTap(ratio):
+                cancelPendingTimer()
+                if ratio < 0.35 {
+                    performSkip(forward: false)
+                } else if ratio > 0.65 {
+                    performSkip(forward: true)
+                } else {
+                    let willPlay = !owner.session.playing
+                    owner.session.toggle()
+                    owner.centerToggled(willPlay)
+                    owner.bumpIfVisible()
+                }
+            case let .sameSideSkip(forward):
+                cancelPendingTimer()
+                performSkip(forward: forward)
             }
         }
 
@@ -159,7 +238,7 @@ struct CompatibleSurface: UIViewRepresentable {
         @objc private func handleLongPress(_ gesture: UILongPressGestureRecognizer) {
             switch gesture.state {
             case .began:
-                cancelPendingTap()
+                cancelTap()
                 guard !owner.locked, !owner.panelOpen, owner.session.playing,
                       owner.session.engine === owner.engine else { return }
                 owner.session.beginSpeedBoost()
@@ -176,21 +255,6 @@ struct CompatibleSurface: UIViewRepresentable {
             default:
                 break
             }
-        }
-
-        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-            if gestureRecognizer === doubleTap {
-                guard !owner.locked, !owner.panelOpen, !owner.session.isSpeedBoosted else { return false }
-                // Let same-side consecutive taps fire immediately via singleTap without waiting for double-tap timeout.
-                if owner.isJumpActive, owner.session.prefs.gestures,
-                   let host = gestureRecognizer.view, host.bounds.width > 0 {
-                    let ratio = touch.location(in: host).x / host.bounds.width
-                    if (ratio < 0.35 && owner.jumpDirection < 0) || (ratio > 0.65 && owner.jumpDirection > 0) {
-                        return false
-                    }
-                }
-            }
-            return true
         }
 
         func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
@@ -237,7 +301,7 @@ struct CompatibleSurface: UIViewRepresentable {
             let translation = gesture.translation(in: host)
             switch gesture.state {
             case .began:
-                cancelPendingTap()
+                cancelTap()
                 let mode = pendingPanMode
                 pendingPanMode = nil
                 switch mode {
@@ -309,7 +373,7 @@ struct CompatibleSurface: UIViewRepresentable {
             }
             switch gesture.state {
             case .began:
-                cancelPendingTap()
+                cancelTap()
                 pinchHandled = false
             case .changed:
                 guard !pinchHandled else { return }
@@ -370,7 +434,7 @@ struct CompatibleSurface: UIViewRepresentable {
     }
 
     static func dismantleUIView(_ host: UIView, coordinator: Coordinator) {
-        coordinator.cancelPendingTap()
+        coordinator.cancelTap()
         coordinator.cancelPan()
         if coordinator.boostedByGesture {
             coordinator.boostedByGesture = false

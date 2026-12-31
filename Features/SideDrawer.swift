@@ -73,40 +73,43 @@ struct DrawerHeader: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            ZStack {
-                Text(title)
-                    .font(.headline)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .padding(.horizontal, 72)
-                    .accessibilityAddTraits(.isHeader)
-                    .accessibilityIdentifier("drawerTitle")
-                HStack(spacing: 0) {
-                    if let backTitle, let onBack {
-                        Button(action: onBack) {
-                            HStack(spacing: 4) {
-                                Image(systemName: "chevron.backward")
-                                    .font(.body.weight(.semibold))
-                                Text(backTitle)
-                                    .font(.body)
-                            }
-                            .frame(minWidth: 44, minHeight: 44, alignment: .leading)
-                            .contentShape(Rectangle())
+            HStack(spacing: 8) {
+                if let backTitle, let onBack {
+                    Button(action: onBack) {
+                        HStack(spacing: 4) {
+                            Image(systemName: "chevron.backward")
+                                .font(.body.weight(.semibold))
+                            Text(backTitle)
+                                .font(.body)
+                                .lineLimit(1)
                         }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(.tint)
-                    }
-                    Spacer(minLength: 0)
-                    Button(action: onAction) {
-                        Text(actionTitle)
-                            .font(.body.weight(.semibold))
-                            .frame(minWidth: 44, minHeight: 44, alignment: .trailing)
-                            .contentShape(Rectangle())
+                        .frame(minWidth: 44, minHeight: 44, alignment: .leading)
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .foregroundStyle(.tint)
+                    .layoutPriority(1)
                 }
+                Text(title)
+                    .font(.headline)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    .truncationMode(.tail)
+                    .frame(maxWidth: .infinity, alignment: backTitle == nil ? .leading : .center)
+                    .accessibilityAddTraits(.isHeader)
+                    .accessibilityIdentifier("drawerTitle")
+                Button(action: onAction) {
+                    Text(actionTitle)
+                        .font(.body.weight(.semibold))
+                        .lineLimit(1)
+                        .frame(minWidth: 44, minHeight: 44, alignment: .trailing)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.tint)
+                .layoutPriority(1)
             }
+            .dynamicTypeSize(...DynamicTypeSize.xxLarge)
             .padding(.horizontal, 12)
             .frame(minHeight: 48)
             .background(Color(uiColor: .systemBackground), ignoresSafeAreaEdges: [.trailing])

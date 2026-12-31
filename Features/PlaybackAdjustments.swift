@@ -95,17 +95,30 @@ struct PlaybackAdjustments: View {
     private var scrollContent: some View {
         ScrollView {
             VStack(spacing: 16) {
-                HStack(spacing: 0) {
-                    TenSecondJump(session: session, forward: false, inSheet: true)
-                    AdjustmentTime(session: session, forward: false)
-                    Text("/").foregroundStyle(.secondary).accessibilityHidden(true)
-                    AdjustmentTime(session: session, forward: true)
-                    TenSecondJump(session: session, forward: true, inSheet: true)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 4) {
+                        TenSecondJump(session: session, forward: false, inSheet: true)
+                        AdjustmentTime(session: session, forward: false)
+                        Text("/").foregroundStyle(.secondary).accessibilityHidden(true)
+                        AdjustmentTime(session: session, forward: true)
+                        TenSecondJump(session: session, forward: true, inSheet: true)
+                    }
+                    VStack(spacing: 6) {
+                        HStack(spacing: 6) {
+                            AdjustmentTime(session: session, forward: false)
+                            Text("/").foregroundStyle(.secondary).accessibilityHidden(true)
+                            AdjustmentTime(session: session, forward: true)
+                        }
+                        HStack(spacing: 24) {
+                            TenSecondJump(session: session, forward: false, inSheet: true)
+                            TenSecondJump(session: session, forward: true, inSheet: true)
+                        }
+                    }
                 }
                 .buttonStyle(.plain)
                 .font(.body.monospacedDigit())
                 .lineLimit(1)
-                .minimumScaleFactor(0.65)
+                .minimumScaleFactor(0.75)
                 HStack(spacing: 16) {
                     Image(systemName: "sun.min.fill").accessibilityHidden(true).frame(width: 24)
                     Slider(value: Binding(get: { session.brightness }, set: session.changeBrightness))

@@ -174,6 +174,8 @@ extension CMTime {
     private var cachedChapterTitle: Int32?
     private var cachedChapters: [Chapter] = []
     private var chapterProbes = 0
+    private var cachedLength = 0
+    private var lastMetaCheckHost = 0
     private var pending: (confirmation: SeekConfirmation, done: (Bool) -> Void)?
     private var clock = SampledMediaPosition()
     private var waitingForSurface = false
@@ -207,7 +209,17 @@ extension CMTime {
                 player.currentAudioPlaybackDelay = desiredAudioDelayMs * 1000
             }
         }
-        if player.currentVideoSubTitleIndex >= 0 { player.currentVideoSubTitleIndex = -1 }
+        let host = CMClockGetTime(CMClockGetHostTimeClock()).ms
+        let shouldPollMeta = !ready || lastMetaCheckHost == 0 || host < lastMetaCheckHost || (host - lastMetaCheckHost) >= 1000
+        if shouldPollMeta {
+            lastMetaCheckHost = host
+            if player.currentVideoSubTitleIndex >= 0 { player.currentVideoSubTitleIndex = -1 }
+            let reportedLength = max(0, player.media?.length.value?.intValue ?? 0)
+            if reportedLength > 0 { cachedLength = reportedLength }
+        } else if cachedLength == 0 {
+            let reportedLength = max(0, player.media?.length.value?.intValue ?? 0)
+            if reportedLength > 0 { cachedLength = reportedLength }
+        }
         let running = player.isPlaying
         // Some decoders round or reject the requested rate. Retry on resume,
         // not on every display tick while a non-exact rate is reported.
@@ -219,10 +231,12 @@ extension CMTime {
         }
         wasRunning = running
         let sample = max(0, player.time.value?.intValue ?? 0)
-        let host = CMClockGetTime(CMClockGetHostTimeClock()).ms
         clock.update(media: sample, host: host,
                      running: running && pending == nil, rate: Double(player.rate))
-        let bounds = surface.bounds.size, video = player.videoSize
+        let bounds = surface.bounds.size
+        let needsVideoSize = !ready || lastVideo.width <= 0 || lastVideo.height <= 0
+            || shouldPollMeta || lastSize != bounds || fill != filling
+        let video = needsVideoSize ? player.videoSize : lastVideo
         if !ready, running, player.hasVideoOut, video.width > 0, video.height > 0 {
             // libVLC can enter Playing before the drawable has received a picture.
             let stats = player.media?.statistics
@@ -253,7 +267,12 @@ extension CMTime {
         let total = length
         return total > 0 ? min(clock.position, total) : clock.position
     }
-    var length: Int { max(0, player.media?.length.value?.intValue ?? 0) }
+    var length: Int {
+        if cachedLength > 0 { return cachedLength }
+        let reported = max(0, player.media?.length.value?.intValue ?? 0)
+        if reported > 0 { cachedLength = reported }
+        return reported
+    }
     var playing: Bool { player.isPlaying }
     var failure: Failure? { player.state == .error ? .format : nil }
     var ended: Bool { player.state == .ended }
@@ -323,6 +342,8 @@ extension CMTime {
             cachedChapterTitle = nil
             cachedChapters = []
             chapterProbes = 0
+            cachedLength = 0
+            lastMetaCheckHost = 0
             player.stop()
         }
         if surface.window == nil || surface.bounds.isEmpty {
@@ -363,6 +384,8 @@ extension CMTime {
         cachedChapterTitle = nil
         cachedChapters = []
         chapterProbes = 0
+        cachedLength = 0
+        lastMetaCheckHost = 0
         clock = SampledMediaPosition()
         pending = nil
         onGeometryChange = nil

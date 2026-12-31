@@ -390,6 +390,62 @@ struct Regression {
             try check(landscapeFrame.minY < previousY)
             previousY = landscapeFrame.minY
         }
+        // Compatible short-window tap classifier: zero controls change during recognized double-taps,
+        // prompt 150 ms single-tap commitment, immediate paths for disabled gestures and same-side chain-skips.
+        var tap = CompatibleTapMachine()
+        // 1. Double-tap within 150 ms up-to-down freezes Tap 1 before controls ever change.
+        try check(tap.touchDown(x: 195, y: 365, at: 1000) == .none)
+        try check(tap.touchUp(x: 195, y: 365, width: 390, at: 1050, enhanced: true, controlsVisible: false, isJumpActive: false, jumpDirection: 0) == .armSingleTapTimer(delayMs: 150))
+        try check(tap.isWaitingForSecondTap)
+        try check(tap.touchDown(x: 205, y: 370, at: 1200) == .cancelPendingSingleTap)
+        try check(!tap.isWaitingForSecondTap)
+        try check(tap.timerFired(at: 1201) == nil)
+        try check(tap.touchUp(x: 205, y: 370, width: 390, at: 1260, enhanced: true, controlsVisible: false, isJumpActive: false, jumpDirection: 0) == .doubleTap(ratio: 205.0 / 390.0))
+        try check(tap.state == .idle)
+        // 2. Single tap enforces the 150 ms lower bound (149 ms stays pending) and commits at >= 150 ms.
+        try check(tap.touchDown(x: 195, y: 365, at: 2000) == .none)
+        try check(tap.touchUp(x: 195, y: 365, width: 390, at: 2040, enhanced: true, controlsVisible: true, isJumpActive: false, jumpDirection: 0) == .armSingleTapTimer(delayMs: 150))
+        try check(tap.timerFired(at: 2189) == nil)
+        try check(tap.isWaitingForSecondTap && tap.remainingWindowMs(at: 2189) == 1)
+        try check(tap.timerFired(at: 2190) == false)
+        try check(tap.timerFired(at: 2200) == nil)
+        // 3. Second tap down past 150 ms (151 ms) commits expired Tap 1 first, then tracks new independent Tap 1.
+        try check(tap.touchDown(x: 100, y: 300, at: 3000) == .none)
+        try check(tap.touchUp(x: 100, y: 300, width: 390, at: 3040, enhanced: true, controlsVisible: false, isJumpActive: false, jumpDirection: 0) == .armSingleTapTimer(delayMs: 150))
+        try check(tap.touchDown(x: 100, y: 300, at: 3191) == .commitExpiredSingleTap(targetVisible: true))
+        try check(tap.isTrackingFirst)
+        try check(tap.touchUp(x: 100, y: 300, width: 390, at: 3230, enhanced: true, controlsVisible: true, isJumpActive: false, jumpDirection: 0) == .armSingleTapTimer(delayMs: 150))
+        try check(tap.timerFired(at: 3380) == false)
+        // 4. Second tap down within 150 ms but > 45 pt away cancels Tap 1 and starts fresh Tap 1.
+        try check(tap.touchDown(x: 80, y: 300, at: 4000) == .none)
+        try check(tap.touchUp(x: 80, y: 300, width: 390, at: 4040, enhanced: true, controlsVisible: false, isJumpActive: false, jumpDirection: 0) == .armSingleTapTimer(delayMs: 150))
+        try check(tap.touchDown(x: 200, y: 300, at: 4100) == .cancelPendingSingleTap)
+        try check(tap.touchUp(x: 200, y: 300, width: 390, at: 4140, enhanced: true, controlsVisible: false, isJumpActive: false, jumpDirection: 0) == .armSingleTapTimer(delayMs: 150))
+        tap.cancel()
+        // 5. Drag drift (> 18 pt) or long hold (> 300 ms) or cancel does not emit tap or double-tap.
+        try check(tap.touchDown(x: 195, y: 365, at: 5000) == .none)
+        tap.touchMoved(x: 220, y: 365)
+        try check(tap.touchUp(x: 220, y: 365, width: 390, at: 5050, enhanced: true, controlsVisible: false, isJumpActive: false, jumpDirection: 0) == .none)
+        try check(tap.touchDown(x: 195, y: 365, at: 5200) == .none)
+        try check(tap.touchUp(x: 195, y: 365, width: 390, at: 5550, enhanced: true, controlsVisible: false, isJumpActive: false, jumpDirection: 0) == .none)
+        // Double-tap-and-hold/cancel freezes Tap 1 and emits nothing on cancel.
+        try check(tap.touchDown(x: 195, y: 365, at: 6000) == .none)
+        try check(tap.touchUp(x: 195, y: 365, width: 390, at: 6040, enhanced: true, controlsVisible: false, isJumpActive: false, jumpDirection: 0) == .armSingleTapTimer(delayMs: 150))
+        try check(tap.touchDown(x: 195, y: 365, at: 6100) == .cancelPendingSingleTap)
+        tap.cancel()
+        try check(tap.touchUp(x: 195, y: 365, width: 390, at: 6200, enhanced: true, controlsVisible: false, isJumpActive: false, jumpDirection: 0) == .none)
+        // 6. Enhanced gestures disabled responds immediately on Tap 1 up (0 ms timer).
+        try check(tap.touchDown(x: 195, y: 365, at: 7000) == .none)
+        try check(tap.touchUp(x: 195, y: 365, width: 390, at: 7040, enhanced: false, controlsVisible: false, isJumpActive: false, jumpDirection: 0) == .singleTap(targetVisible: true))
+        // 7. Same-side chain-skip during active jump HUD fires immediately without arming timer.
+        try check(tap.touchDown(x: 340, y: 300, at: 8000) == .none)
+        try check(tap.touchUp(x: 340, y: 300, width: 390, at: 8040, enhanced: true, controlsVisible: false, isJumpActive: true, jumpDirection: 10) == .sameSideSkip(forward: true))
+        try check(tap.touchDown(x: 60, y: 300, at: 8200) == .none)
+        try check(tap.touchUp(x: 60, y: 300, width: 390, at: 8240, enhanced: true, controlsVisible: false, isJumpActive: true, jumpDirection: -10) == .sameSideSkip(forward: false))
+        // Opposite side during active jump HUD does not same-side skip.
+        try check(tap.touchDown(x: 60, y: 300, at: 8400) == .none)
+        try check(tap.touchUp(x: 60, y: 300, width: 390, at: 8440, enhanced: true, controlsVisible: false, isJumpActive: true, jumpDirection: 10) == .armSingleTapTimer(delayMs: 150))
+        tap.cancel()
         return checks
     }
 }

@@ -362,25 +362,32 @@ struct CaptionSettings: View {
                         .accessibilityLabel("输入偏移毫秒，可带正负号")
                         .onSubmit { apply() }
                 }
-                HStack {
-                    Button("应用偏移") { apply() }.frame(minHeight: 44)
-                    Spacer()
-                    Button("归零") { editingOffset = false; session.setOffset(0); input = "0" }.frame(minHeight: 44)
+                ViewThatFits(in: .horizontal) {
+                    HStack {
+                        Button("应用偏移") { apply() }.lineLimit(1).frame(minHeight: 44)
+                        Spacer()
+                        Button("归零") { editingOffset = false; session.setOffset(0); input = "0" }.lineLimit(1).frame(minHeight: 44)
+                    }
+                    VStack(alignment: .leading, spacing: 6) {
+                        Button("应用偏移") { apply() }.frame(minHeight: 44)
+                        Button("归零") { editingOffset = false; session.setOffset(0); input = "0" }.frame(minHeight: 44)
+                    }
                 }.buttonStyle(.borderless)
-                HStack(spacing: 8) {
-                    ForEach([-1000, -500, 500, 1000], id: \.self) { delta in
-                        let label = delta > 0
-                            ? (delta == 1000 ? "+1 秒" : "+0.5 秒")
-                            : (delta == -1000 ? "-1 秒" : "-0.5 秒")
-                        Button(label) {
-                            editingOffset = false
-                            session.setOffset(session.offset + delta)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) {
+                        ForEach([-1000, -500, 500, 1000], id: \.self) { delta in
+                            quickOffsetButton(delta, fixedLabel: true)
                         }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.75)
-                        .frame(maxWidth: .infinity, minHeight: 44)
+                    }
+                    VStack(spacing: 8) {
+                        HStack(spacing: 8) {
+                            quickOffsetButton(-1000, fixedLabel: false)
+                            quickOffsetButton(-500, fixedLabel: false)
+                        }
+                        HStack(spacing: 8) {
+                            quickOffsetButton(500, fixedLabel: false)
+                            quickOffsetButton(1000, fixedLabel: false)
+                        }
                     }
                 }
             } header: { Text("同步") } footer: { Text("正数延后，负数提前。每次微调 100 毫秒。") }
@@ -442,6 +449,24 @@ struct CaptionSettings: View {
         }
     }
 
+    private func quickOffsetButton(_ delta: Int, fixedLabel: Bool) -> some View {
+        let label = delta > 0
+            ? (delta == 1000 ? "+1 秒" : "+0.5 秒")
+            : (delta == -1000 ? "-1 秒" : "-0.5 秒")
+        return Button {
+            editingOffset = false
+            session.setOffset(session.offset + delta)
+        } label: {
+            Text(label)
+                .lineLimit(1)
+                .minimumScaleFactor(fixedLabel ? 1.0 : 0.8)
+                .fixedSize(horizontal: fixedLabel, vertical: false)
+                .frame(maxWidth: .infinity, minHeight: 44)
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+    }
+
     private func apply() {
         if input.isEmpty && session.offset == 0 {
             editingOffset = false
@@ -463,25 +488,33 @@ private struct CueNavigationSection: View {
 
     var body: some View {
         Section("对白跳转") {
-            HStack(spacing: 10) {
-                Button {
-                    session.jumpToPreviousCaption()
-                } label: {
-                    Label("上一句", systemImage: "chevron.backward.to.line")
-                        .frame(maxWidth: .infinity, minHeight: 44)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) {
+                    cueButton(previous: true, fixedLabel: true)
+                    cueButton(previous: false, fixedLabel: true)
                 }
-                .buttonStyle(.bordered)
-                .disabled(!session.hasPreviousCue)
-                Button {
-                    session.jumpToNextCaption()
-                } label: {
-                    Label("下一句", systemImage: "chevron.forward.to.line")
-                        .frame(maxWidth: .infinity, minHeight: 44)
+                VStack(spacing: 8) {
+                    cueButton(previous: true, fixedLabel: false)
+                    cueButton(previous: false, fixedLabel: false)
                 }
-                .buttonStyle(.bordered)
-                .disabled(!session.hasNextCue)
             }
         }
+    }
+
+    private func cueButton(previous: Bool, fixedLabel: Bool) -> some View {
+        Button {
+            if previous { session.jumpToPreviousCaption() }
+            else { session.jumpToNextCaption() }
+        } label: {
+            Label(previous ? "上一句" : "下一句",
+                  systemImage: previous ? "chevron.backward.to.line" : "chevron.forward.to.line")
+                .lineLimit(1)
+                .minimumScaleFactor(fixedLabel ? 1.0 : 0.8)
+                .fixedSize(horizontal: fixedLabel, vertical: false)
+                .frame(maxWidth: .infinity, minHeight: 44)
+        }
+        .buttonStyle(.bordered)
+        .disabled(previous ? !session.hasPreviousCue : !session.hasNextCue)
     }
 }
 

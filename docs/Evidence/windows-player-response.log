@@ -1,0 +1,21 @@
+Swift version 6.4.4 (swift-6.4.4-RELEASE)
+Target: x86_64-unknown-windows-msvc
+Swift core assertions passed: 1766
+Synthetic file checks passed (Windows provider stand-ins)
+UI test references OK: 3 recordings, 3 compact display cases
+Simplified Chinese catalog OK: 209 strings
+font Sans2.004 SHA256 OK
+vlc 3.7.5 SHA256 OK
+xcodegen 2.49.1 SHA256 OK
+Font cmap and PostScript name OK: 44810
+Local fixtures: 13 invalid URL pairs rejected without overwrite; 8 profile and 4 identity cases passed
+Resources, license files, synthetic archive, static checks, OTA escaping and profile validation OK
+av.mp4 h264 aac 35.000000 FFmpeg decode / seek / 2x OK
+av.mkv h264 aac 35.023000 FFmpeg decode / seek / 2x OK
+hevc.mov hevc aac 35.000000 FFmpeg decode / seek / 2x OK
+legacy.avi mpeg4 mp3 35.033333 FFmpeg decode / seek / 2x OK
+Truncated file rejected
+First Light.mp4 (1440, 810) Synthetic scene decode OK
+First Light.mkv (1440, 810) Synthetic scene decode OK
+Daybreak.mp4 (720, 1280) Synthetic scene decode OK
+Local checks completed. Xcode results are separate.

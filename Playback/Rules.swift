@@ -72,6 +72,160 @@ struct SeekConfirmation {
     }
 }
 
+/// Custom short-window tap classifier for the compatible video surface.
+/// Waits up to `secondTapDownWindowMs` (150 ms) after Tap 1 up for Tap 2 down
+/// so recognized double-taps freeze Tap 1 before controls ever change, while
+/// single-taps respond promptly without stacking UIKit's multi-tap delay.
+struct CompatibleTapMachine: Equatable {
+    static let secondTapDownWindowMs = 150
+    static let maxTapDurationMs = 300
+    static let maxTapDrift = 18.0
+    static let maxDoubleTapDistance = 45.0
+
+    enum State: Equatable {
+        case idle
+        case trackingFirst(startX: Double, startY: Double, downMs: Int, drifted: Bool)
+        case waitingSecondDown(x: Double, y: Double, upMs: Int, targetVisible: Bool)
+        case trackingSecond(startX: Double, startY: Double, downMs: Int, drifted: Bool)
+    }
+
+    enum DownAction: Equatable {
+        case none
+        case cancelPendingSingleTap
+        case commitExpiredSingleTap(targetVisible: Bool)
+    }
+
+    enum UpAction: Equatable {
+        case none
+        case singleTap(targetVisible: Bool)
+        case armSingleTapTimer(delayMs: Int)
+        case doubleTap(ratio: Double)
+        case sameSideSkip(forward: Bool)
+    }
+
+    private(set) var state: State = .idle
+
+    var isWaitingForSecondTap: Bool {
+        if case .waitingSecondDown = state { return true }
+        return false
+    }
+
+    var isTrackingFirst: Bool {
+        if case .trackingFirst = state { return true }
+        return false
+    }
+
+    func remainingWindowMs(at nowMs: Int) -> Int? {
+        guard case let .waitingSecondDown(_, _, upMs, _) = state else { return nil }
+        return max(0, Self.secondTapDownWindowMs - max(0, nowMs - upMs))
+    }
+
+    mutating func cancel() {
+        state = .idle
+    }
+
+    mutating func touchDown(x: Double, y: Double, at nowMs: Int) -> DownAction {
+        guard x.isFinite, y.isFinite else {
+            let hadPending = isWaitingForSecondTap
+            state = .idle
+            return hadPending ? .cancelPendingSingleTap : .none
+        }
+        if case let .waitingSecondDown(firstX, firstY, upMs, targetVisible) = state {
+            let elapsed = nowMs - upMs
+            if elapsed > Self.secondTapDownWindowMs {
+                state = .trackingFirst(startX: x, startY: y, downMs: nowMs, drifted: false)
+                return .commitExpiredSingleTap(targetVisible: targetVisible)
+            }
+            let distance = hypot(x - firstX, y - firstY)
+            if elapsed >= 0 && distance <= Self.maxDoubleTapDistance {
+                state = .trackingSecond(startX: x, startY: y, downMs: nowMs, drifted: false)
+                return .cancelPendingSingleTap
+            }
+            state = .trackingFirst(startX: x, startY: y, downMs: nowMs, drifted: false)
+            return .cancelPendingSingleTap
+        }
+        state = .trackingFirst(startX: x, startY: y, downMs: nowMs, drifted: false)
+        return .none
+    }
+
+    mutating func touchMoved(x: Double, y: Double) {
+        guard x.isFinite, y.isFinite else { return }
+        switch state {
+        case let .trackingFirst(startX, startY, downMs, drifted):
+            if !drifted && hypot(x - startX, y - startY) > Self.maxTapDrift {
+                state = .trackingFirst(startX: startX, startY: startY, downMs: downMs, drifted: true)
+            }
+        case let .trackingSecond(startX, startY, downMs, drifted):
+            if !drifted && hypot(x - startX, y - startY) > Self.maxTapDrift {
+                state = .trackingSecond(startX: startX, startY: startY, downMs: downMs, drifted: true)
+            }
+        case .idle, .waitingSecondDown:
+            break
+        }
+    }
+
+    mutating func touchUp(x: Double, y: Double, width: Double, at nowMs: Int,
+                          enhanced: Bool, controlsVisible: Bool,
+                          isJumpActive: Bool, jumpDirection: Int) -> UpAction {
+        guard x.isFinite, y.isFinite else {
+            state = .idle
+            return .none
+        }
+        switch state {
+        case let .trackingFirst(startX, startY, downMs, drifted):
+            let duration = nowMs - downMs
+            let moved = drifted || hypot(x - startX, y - startY) > Self.maxTapDrift
+            guard !moved, duration >= 0, duration <= Self.maxTapDurationMs else {
+                state = .idle
+                return .none
+            }
+            if enhanced, isJumpActive, width > 0 {
+                let ratio = x / width
+                if ratio < 0.35 && jumpDirection < 0 {
+                    state = .idle
+                    return .sameSideSkip(forward: false)
+                }
+                if ratio > 0.65 && jumpDirection > 0 {
+                    state = .idle
+                    return .sameSideSkip(forward: true)
+                }
+            }
+            let targetVisible = !controlsVisible
+            guard enhanced else {
+                state = .idle
+                return .singleTap(targetVisible: targetVisible)
+            }
+            state = .waitingSecondDown(x: x, y: y, upMs: nowMs, targetVisible: targetVisible)
+            return .armSingleTapTimer(delayMs: Self.secondTapDownWindowMs)
+
+        case let .trackingSecond(startX, startY, downMs, drifted):
+            state = .idle
+            let duration = nowMs - downMs
+            let moved = drifted || hypot(x - startX, y - startY) > Self.maxTapDrift
+            guard !moved, duration >= 0, duration <= Self.maxTapDurationMs,
+                  enhanced, width > 0 else {
+                return .none
+            }
+            return .doubleTap(ratio: x / width)
+
+        case .idle, .waitingSecondDown:
+            state = .idle
+            return .none
+        }
+    }
+
+    mutating func timerFired(at nowMs: Int) -> Bool? {
+        guard case let .waitingSecondDown(_, _, upMs, targetVisible) = state else { return nil }
+        guard nowMs >= upMs else {
+            state = .idle
+            return nil
+        }
+        guard nowMs - upMs >= Self.secondTapDownWindowMs else { return nil }
+        state = .idle
+        return targetVisible
+    }
+}
+
 enum SleepTimer: Int, CaseIterable, Identifiable, Hashable {
     case off = 0
     case minutes15 = 15

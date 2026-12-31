@@ -520,6 +520,30 @@ final class PlayerFlow: XCTestCase {
         }
         XCTAssertTrue(later.exists)
         XCTAssertFalse(timeline.exists)
+        // Center double-tap while hidden must not be swallowed by the newly appeared play button:
+        // verify it actually transitions paused -> playing (controls stay hidden), then playing -> paused.
+        let playingPlayButton = app.buttons.matching(NSPredicate(format: "identifier == %@ AND label == %@", "compatPlay", "暂停")).firstMatch
+        let pausedPlayButton = app.buttons.matching(NSPredicate(format: "identifier == %@ AND label == %@", "compatPlay", "播放")).firstMatch
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.50)).doubleTap()
+        XCTAssertTrue(timeline.waitForNonExistence(timeout: 2))
+        tapPicture(app)
+        XCTAssertTrue(timeline.waitForExistence(timeout: 2))
+        XCTAssertTrue(playingPlayButton.waitForExistence(timeout: 3))
+        tapPicture(app)
+        XCTAssertTrue(timeline.waitForNonExistence(timeout: 2))
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.50)).doubleTap()
+        XCTAssertTrue(timeline.waitForNonExistence(timeout: 2))
+        // Single-tap reveals controls promptly, confirming playback paused, and visible double-tap restores visibility.
+        tapPicture(app)
+        XCTAssertTrue(timeline.waitForExistence(timeout: 2))
+        XCTAssertTrue(pausedPlayButton.waitForExistence(timeout: 3))
+        for _ in 0..<2 {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.18, dy: 0.30)).doubleTap()
+            XCTAssertTrue(timeline.exists)
+            if earlier.waitForExistence(timeout: 3) { break }
+        }
+        XCTAssertTrue(earlier.exists)
+        XCTAssertTrue(timeline.exists)
         // Return near the start so fullscreen playback remains inside the first cue.
         ensureCompatibleControls(app).adjust(toNormalizedSliderPosition: 0.05)
         XCTAssertTrue(earlier.waitForExistence(timeout: 6))
