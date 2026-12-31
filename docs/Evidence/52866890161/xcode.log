@@ -1,0 +1,38 @@
+simulator.log
+Test Case '-[SimplePlayerTests.CoreTests testRegression]' passed (0.248 seconds).
+Test Case '-[SimplePlayerTests.Integration testBackgroundSuspendsRemoteControlAndBlocksAutoplay]' passed (1.905 seconds).
+Test Case '-[SimplePlayerTests.Integration testCaptionOverlayOnRotationAndFill]' passed (0.030 seconds).
+Test Case '-[SimplePlayerTests.Integration testCaptionSelectionAndJump]' passed (0.382 seconds).
+Test Case '-[SimplePlayerTests.Integration testChooseEncodingOpensPickerAndSafeColorFallback]' passed (0.048 seconds).
+Test Case '-[SimplePlayerTests.Integration testCopyManagementAndLibraryStatus]' passed (0.018 seconds).
+Test Case '-[SimplePlayerTests.Integration testFailedImportKeepsPrevious]' passed (0.031 seconds).
+Test Case '-[SimplePlayerTests.Integration testFolderSelectionAndValidation]' passed (0.035 seconds).
+Test Case '-[SimplePlayerTests.Integration testHistory]' passed (0.018 seconds).
+Test Case '-[SimplePlayerTests.Integration testHistorySortOrderAndLoadingMetadataSafety]' passed (0.137 seconds).
+Test Case '-[SimplePlayerTests.Integration testRealPlaybackAndCleanup]' passed (1.219 seconds).
+Test Case '-[SimplePlayerTests.Integration testRegisteredFont]' passed (0.004 seconds).
+Test Case '-[SimplePlayerTests.Integration testSpeedBoostCueNavigationAndPreferences]' passed (0.642 seconds).
+Test Case '-[SimplePlayerTests.PlaybackContinuity testAutoMatchNoMatchReturnsNilWithoutError]' passed (0.012 seconds).
+Test Case '-[SimplePlayerTests.PlaybackContinuity testAutomaticMatchHonorsSavedEncoding]' passed (0.058 seconds).
+Test Case '-[SimplePlayerTests.PlaybackContinuity testCopyAndDisableHistory]' passed (0.264 seconds).
+Test Case '-[SimplePlayerTests.PlaybackContinuity testCueRepeatLoopAndNativeEndRestart]' passed (5.228 seconds).
+Test Case '-[SimplePlayerTests.PlaybackContinuity testEndMarksFinishedAndReopenStartsOver]' passed (1.427 seconds).
+Test Case '-[SimplePlayerTests.PlaybackContinuity testMoveReauthorizeAndReopenLocalStore]' passed (0.601 seconds).
+Test Case '-[SimplePlayerTests.PlaybackContinuity testOpenTenTimesAndReleasePreviousObservers]' passed (2.007 seconds).
+Test Case '-[SimplePlayerTests.PlaybackContinuity testRapidSeeksAndPlaybackOffsets]' passed (1.934 seconds).
+Test Case '-[SimplePlayerTests.PlaybackContinuity testRetryUsesReselectedFileWhenOldCopyIsGone]' passed (0.179 seconds).
+Test Case '-[SimplePlayerUITests.PlayerFlow testAVI]' passed (65.375 seconds).
+Test Case '-[SimplePlayerUITests.PlayerFlow testCaptionFlows]' passed (220.825 seconds).
+Test Case '-[SimplePlayerUITests.PlayerFlow testCompatible]' passed (48.040 seconds).
+Test Case '-[SimplePlayerUITests.PlayerFlow testCompatibleScenery]' passed (165.888 seconds).
+Test Case '-[SimplePlayerUITests.PlayerFlow testDamaged]' passed (14.279 seconds).
+Test Case '-[SimplePlayerUITests.PlayerFlow testHEVC]' passed (45.167 seconds).
+Test Case '-[SimplePlayerUITests.PlayerFlow testNative]' passed (49.357 seconds).
+Test Case '-[SimplePlayerUITests.PlayerFlow testNativeInteractions]' passed (58.136 seconds).
+Test Case '-[SimplePlayerUITests.PlayerFlow testNativeScenery]' passed (25.209 seconds).
+Test Case '-[SimplePlayerUITests.PlayerFlow testPausedAVIAdjustmentJumps]' passed (57.245 seconds).
+Test Case '-[SimplePlayerUITests.PlayerFlow testPortraitScenery]' passed (50.344 seconds).
+Test Case '-[SimplePlayerUITests.PlayerFlow testSettings]' passed (20.092 seconds).
+** TEST SUCCEEDED **
+device-build.log
+** BUILD SUCCEEDED **

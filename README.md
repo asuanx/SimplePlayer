@@ -2,7 +2,7 @@
 
 面向 iOS 17 及以上的私人播放器。系统 AVKit 优先播放，格式不兼容时尝试 VideoLAN MobileVLCKit。SRT、WebVTT、ASS、SSA 统一由应用解析并绘制，不需要手装字体。
 
-当前工作区的本地检查与未验证项见[验收记录](docs/Acceptance.md)。以下是旧版本的[历史 macOS 回归](https://github.com/asuanx/SimplePlayer/actions/runs/52666304631) · iPhone 17 模拟器 13 项核心及集成测试、18 项界面测试全部通过。SE 第三代 3 项小屏复测通过。iPhone arm64 Release 编译通过，尚未签名或安装。
+当前工作区的本地检查与未验证项见[验收记录](docs/Acceptance.md)。最新全绿[云端 macOS 回归](https://github.com/asuanx/SimplePlayer/actions/runs/52866890161)（提交 `ebcd075`）：iPhone 17 模拟器 22 项核心及集成测试、12 项界面测试全部通过，iPhone arm64 无签名 Release 编译通过（尚未签名或真机安装）；历史 SE 第三代 3 项小屏复测见[52666304631](https://github.com/asuanx/SimplePlayer/actions/runs/52666304631)。
 
 ## 在 Windows 查看实测
 

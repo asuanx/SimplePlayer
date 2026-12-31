@@ -2,6 +2,31 @@
 
 执行 Scripts/check.ps1、Scripts/test.sh，真机安装流程见 [Build.md](Build.md)。下表区分 Windows 逻辑、iPhone 模拟器和实机。各文件路径相对仓库根目录。
 
+## 2026-12-31 全面审查与云端全绿验收
+
+本节对应应用与测试提交 `ebcd075`（基于 `76a66f6` 之上提交完整交互改造并经全面代码审查与多轮云端实测定位修复）。
+
+- **审查发现并修复的真实缺陷**：
+  1. **30 Hz 主线程高频重绘风暴**：`Session.position` 此前被 `@Observable` 以 30 Hz 推送给控制条、调节面板、章节与字幕设置页，造成高 CPU 占用与界面测试空闲等待超时——已改为 `@ObservationIgnored position` 供字幕与复读使用，新增整秒/定位同步更新的 `displayPosition` 及缓存状态 `hasPreviousCue` / `hasNextCue` / `currentChapterID`；加载态轮询降至 10 Hz 减少启动期主循环抖动。
+  2. **兼容路径加载期提前隐藏控件与高倍速单句循环误取消**：`CompatiblePlayer.IdleKey` 补齐 `loading` 门控避免加载期间提前触发 4 秒自动隐藏；`PlaybackRules.isOutsideCueRepeatWindow` 按 `max(1.0, rate)` 缩放 2×/3× 倍速上限容差（核心断言增至 **1,723 项**）。
+  3. **iOS 27 兼容画面单击失效**：`CompatibleSurface` 纯 `UIView` + `singleTap.require(toFail: doubleTap)` 在 iOS 27 下无法稳定派发单击——已恢复 `UIControl.touchUpInside` 搭配 320 ms 可取消延迟任务，同时保证双击跳转不闪出底栏。
+  4. **横屏侧边抽屉嵌套 `NavigationStack` 导致弹出播放页**：横屏下在 `SideDrawer` 打开「同步和样式」「播放调节」「章节」「字幕编码」时，内部嵌套 `NavigationStack` 会直接触发外层首页 `NavigationStack` 弹出并退回竖屏首页——已新增无嵌套导航栈的内联顶栏 `DrawerHeader` 并在抽屉内以共享 `captionPath` 切换样式与字幕浏览子页（含内联搜索框），彻底消除弹出问题；另将字幕菜单中的「同步和样式」置顶，避免横屏 402 pt 高度下需滚动才能触达。
+  5. **横屏顶栏隐藏/锁屏无障碍泄漏与打开菜单被自动关闭**：此前横屏 `topBar` 仅设 `.opacity(0)` 与 `.accessibilityHidden(true)`，导致 iOS 27 锁屏或隐藏后 `captionsMenu` 仍留在无障碍树中；直接卸载则会在打开菜单满 4 秒时将菜单关闭——已将顶栏纳入 `if showsControls` 同步卸载，并以公开 `UIViewControllerRepresentable` 容器 `TopBarHost` 的只读 `hitTest` 在触摸顶栏菜单时提供 12 秒操作宽限（普通画面与底栏仍保持 4 秒自动隐藏）。
+- **Windows 本地全量检查**：`Scripts/check.ps1` 全部通过（Swift 5 核心断言 **1,723 项**、Windows 合成文件与授权替身测试、209 条简中目录、NotoSansCJKsc 字形映射与 SHA-256、MobileVLCKit 3.7.5 与 XcodeGen 2.49.1 SHA-256、13 组无效 OTA 链接与 8 组描述文件/4 组签名身份测试、4 种格式 + 3 个场景 FFmpeg 解码/定位/2×、Shell 语法、actionlint、`git diff --check`）。
+- **GitHub Actions 云端 iOS 模拟器与无签名真机构建**：[运行 52866890161](https://github.com/asuanx/SimplePlayer/actions/runs/52866890161)（`xcode-27` / Xcode 27.2 / iOS 27.2，总耗时 27 分 19 秒）**全部通过**——iPhone 17 模拟器 [22/22 核心与集成测试 + 12/12 界面测试](Evidence/52866890161/xcode.log) 零失败，无签名 iPhone arm64 Release（`Scripts/device-build.sh`）编译、链接、字体/框架嵌入及无测试开关隔离检查全部通过。
+- **离线画面几何与烧录时间码校验**：
+  - `python -X utf8 Scripts/screen_check.py` 对本轮导出的 7 张场景原图（`reference`、`wide`、`compat-controls`、`portrait`、`fill`、`native-fullscreen`、`compat-clean`）全部通过，`bright outside bands` 均为 `0.0%`。
+  - `python -X utf8 Scripts/check_captures.py docs/Evidence/52866890161` [独立核对 13 张原图](Evidence/52866890161/captures.log) 全部通过：AVI 暂停在 [8.500 秒](Evidence/52866890161/avi-paused.png)，前进到 [18.467 秒](Evidence/52866890161/avi-forward.png)（+9,967 ms），后退到 [8.467 秒](Evidence/52866890161/avi-back.png)（-10,000 ms），拖动并静置 4 秒为 [21.083 秒](Evidence/52866890161/avi-scrub.png)，继续播放推进到 [27.867 秒](Evidence/52866890161/avi-resumed.png)（+6,784 ms），双语与空白状态逐帧吻合。
+
+|格式|首条双语截图（秒）|问句截图（秒）|
+|---|---|---|
+|MP4|[0.283](Evidence/52866890161/mp4-intro.png)|[30.050](Evidence/52866890161/mp4-29.png)|
+|MOV|[0.583](Evidence/52866890161/mov-intro.png)|[30.533](Evidence/52866890161/mov-29.png)|
+|MKV|[2.733](Evidence/52866890161/mkv-intro.png)|[29.483](Evidence/52866890161/mkv-29.png)|
+|AVI|[3.350](Evidence/52866890161/avi-intro.png)|[30.033](Evidence/52866890161/avi-29.png)|
+
+- **本轮未验证（需实机或签名环境）**：真机 `MPVolumeView` 音量条对齐与外放/蓝牙实听、AirPods 耳机线控、Face ID / 设备密码应用锁与后台隐私遮罩、真实 iCloud / 第三方文件提供方权限与断网回退、实机 >2 GB 30 分钟连续播放与 Instruments 内存/漂移观测、本人原始 462 条 SRT 字幕、Ad Hoc / TestFlight 签名分发与原地升级安装，以及本轮未勾选附加 `display_checks` / `record_ui`（小屏深色大字高对比度与 60 fps 连续录屏同步误差仍沿用下方历史基线）。
+
 ## 2026-12-30 三方复核后的本地验收
 
 本节对应 `76a66f6` 之上的未提交工作区，含交接时已有的交互改动。Windows 本地检查通过。[本轮检查日志](Evidence/windows-review-20261230.log) 记录两条命令的输出。未运行 GitHub Actions、Xcode 构建、模拟器或真机验收。下方历史结果只适用于各自版本。
