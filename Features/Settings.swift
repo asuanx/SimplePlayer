@@ -292,6 +292,10 @@ struct CaptionSettings: View {
                     }
                     .toolbar {
                         ToolbarItem(placement: .confirmationAction) { Button("完成") { close() } }
+                        ToolbarItemGroup(placement: .keyboard) {
+                            Spacer()
+                            if editingOffset { Button("应用并收起") { apply() } }
+                        }
                     }
             }
             .presentationDragIndicator(.visible)
@@ -315,7 +319,11 @@ struct CaptionSettings: View {
             }
         case nil:
             VStack(spacing: 0) {
-                DrawerHeader(title: "同步和样式", actionTitle: "完成", onAction: close)
+                DrawerHeader(title: "同步和样式",
+                             actionTitle: editingOffset ? "应用并收起" : "完成",
+                             onAction: {
+                                 if editingOffset { apply() } else { close() }
+                             })
                 mainForm
             }
         }
@@ -433,13 +441,6 @@ struct CaptionSettings: View {
             }
             if session.timeline != nil {
                 CueNavigationSection(session: session)
-            }
-        }
-        .scrollDismissesKeyboard(.interactively)
-        .toolbar {
-            ToolbarItemGroup(placement: .keyboard) {
-                Spacer()
-                if editingOffset { Button("应用并收起") { apply() } }
             }
         }
         .onAppear { input = String(session.offset) }

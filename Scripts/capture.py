@@ -45,7 +45,13 @@ def run(device: str):
     if os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("GITHUB_EVENT_NAME") != "workflow_dispatch":
         raise SystemExit("Recording is restricted to manually dispatched synthetic CI tests.")
     uuid.UUID(device)
-    if any((Path("out") / (name + ".mp4")).exists() for name in CASES.values()):
+    expected_cases = CASES
+    scope = os.environ.get("TEST_SCOPE", "all")
+    if scope == "ui-media":
+        expected_cases = {k: v for k, v in CASES.items() if k in {"testNative", "testCompatible"}}
+    elif scope == "ui-interactions":
+        expected_cases = {k: v for k, v in CASES.items() if k in {"testPortraitScenery"}}
+    if any((Path("out") / (name + ".mp4")).exists() for name in expected_cases.values()):
         raise SystemExit("Refusing to replace an existing recording.")
     recorder = None
     active = None
@@ -79,7 +85,7 @@ def run(device: str):
                 event = phase(line)
                 if recorder is not None:
                     finish(event == (active, "passed"))
-                if event and event[1] == "start" and event[0] not in passed:
+                if event and event[1] == "start" and event[0] in expected_cases.values() and event[0] not in passed:
                     active = event[0]
                     print(f"Recording the synthetic {active} test.", flush=True)
                     recorder = subprocess.Popen(
@@ -93,7 +99,7 @@ def run(device: str):
         # while a new test starts. Raw files stay outside the artifact paths.
         for name, source in passed.items():
             export(source, name)
-        if set(passed) != set(CASES.values()):
+        if set(passed) != set(expected_cases.values()):
             raise SystemExit("Missing a complete recording. Check test results and recording.log.")
 
 

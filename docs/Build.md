@@ -10,9 +10,9 @@ Windows 11 安装 Git、PowerShell 7、Python 3、FFmpeg 和 Swift for Windows�
 
 ### 小屏和辅助功能
 
-手动触发 iOS simulator 时可选 display_checks。只要模拟器包已生成，它会在常规自动测试结束后创建额外的临时 iPhone 模拟器，优先选择运行时支持的紧凑机型，开启深色、辅助功能大字和增强对比度。用 test-without-building 重新运行首页和设置、原生横片与竖片三组用例，验证字幕和操作状态后提取截图。脚本退出时只清理它创建的临时设备。会额外使用 macOS 计算时间。手边有 Mac 时，先运行 bash Scripts/test.sh，再运行 bash Scripts/display-check.sh。下载 simulator-results 后查看 layouts 目录和 display.log，确认文字清晰、按钮和字幕完整、无重叠。该检查不能替代真机 VoiceOver、音量和中断测试。
+手动触发 iOS simulator 时可选 display_checks。工作流在 `ui-tests (ui-interactions)` 分片结束后直接复用其 `.build/DerivedData`，创建额外的临时 iPhone 模拟器，优先选择运行时支持的紧凑机型，开启深色、辅助功能大字和增强对比度。用 test-without-building 重新运行首页和设置、原生横片与竖片三组用例，验证字幕和操作状态后提取截图。脚本退出时只清理它创建的临时设备。会额外使用 macOS 计算时间。手边有 Mac 时，先运行 bash Scripts/test.sh，再运行 bash Scripts/display-check.sh。下载 `simulator-results-ui-interactions` 后查看 layouts 目录和 display.log，确认文字清晰、按钮和字幕完整、无重叠。该检查不能替代真机 VoiceOver、音量和中断测试。
 
-另一个独立选项 record_ui 只在手动触发时开启。Scripts/capture.py 在 GitHub 托管模拟器上监听三个合成用例的起止信号，用 simctl 录制竖片播放、字幕菜单、同步页面和播放调节的操作，以及 MP4 和 MKV 计时片的连续播放。不录系统文件选择器。只有通过用例的录屏能进入产物。超过单项上限时用系统 AVFoundation 缩小录屏，核对时长后保存。竖片录屏上限 32 MiB，两段计时片各 12 MiB。普通推送不录制。Windows 下载 simulator-results 后可直接打开 portrait-session.mp4、clock-mp4.mp4 和 clock-mkv.mp4。上传失败时等 15 秒再试一次，重试产物名为 simulator-results-retry，不重新编译。
+另一个独立选项 record_ui 只在手动触发时开启。Scripts/capture.py 在 GitHub 托管模拟器上按当前 `TEST_SCOPE` 监听所属分片的合成用例起止信号，用 simctl 录制竖片播放、字幕菜单、同步页面和播放调节的操作（`ui-interactions` 分片），以及 MP4 和 MKV 计时片的连续播放（`ui-media` 分片）。不录系统文件选择器。只有通过用例的录屏能进入产物。超过单项上限时用系统 AVFoundation 缩小录屏，核对时长后保存。竖片录屏上限 32 MiB，两段计时片各 12 MiB。普通推送不录制。Windows 下载对应分片产物后可直接打开 portrait-session.mp4、clock-mp4.mp4 和 clock-mkv.mp4。上传失败时等 15 秒再试一次，重试产物名为 `simulator-results-<shard>-retry`，不重新编译。
 
 手动复测时可以勾选 concise_report，全部测试和断言照常执行，只上传计时片的首条与问句帧、AVI 暂停定位五步原图、字幕样式页、故障附件、小屏检查与日志。此选项不影响 record_ui。完整截图检查和离线查看页需要使用未精简的截图集。原始 xcresult 中的附件保持不变。
 
@@ -82,7 +82,7 @@ gh run view 运行编号 --log-failed
 gh run download 运行编号 -n simulator-results -D out/ci
 ~~~
 
-如需手动复测，先查看 [Actions 使用量](https://github.com/settings/billing) 及 [预算与超支保护](https://github.com/settings/billing/budgets)。当前项目只用标准托管运行器，按账户当月包含的计算额与存储分别扣减，失败运行也消耗额度，私库可设 Actions 零额外预算且阻止超量。详见 [GitHub 计费](https://docs.github.com/en/billing/concepts/product-billing/github-actions)。模拟器与无签名 Release 共用一个任务，限 30 分钟，导出的测试截图和日志保留两天。完整 xcresult 保留在本地 Mac 的 out 目录，云端只上传检查所需的附件和日志，减少存储用量。签名任务限 35 分钟，IPA 保留一天。无授权不要改付费设置。私有库部分保护功能受套餐限制，不能配审批时仅让本人保有写权限，先检查默认分支 SHA 和全部脚本，再操作签名。
+如需手动复测，先查看 [Actions 使用量](https://github.com/settings/billing) 及 [预算与超支保护](https://github.com/settings/billing/budgets)。当前项目只用标准托管运行器，按账户当月包含的计算额与存储分别扣减，失败运行也消耗额度，私库可设 Actions 零额外预算且阻止超量。详见 [GitHub 计费](https://docs.github.com/en/billing/concepts/product-billing/github-actions)。`iOS simulator` 工作流拆分为并行任务：`unit-and-release`（限 20 分钟，运行全部单元与集成测试及无签名 iPhone Release，上传 `unit-and-release-results`）与双分片 `ui-tests`（`ui-media` 与 `ui-interactions`，各限 25 分钟，CI 下仅对 UI 分片启用一次失败自动重试并上传 `simulator-results-<shard>`）；各任务通过固定 SHA 的 `actions/cache` 按 `Dependencies.lock.json` 缓存 `Vendor/` 压缩包（仍每次校验 SHA-256），产物保留两天。本地 Mac 默认 `bash Scripts/test.sh`（`TEST_SCOPE=all`）仍一次性运行全部测试。完整 xcresult 保留在本地 Mac 的 out 目录，云端只上传检查所需的附件和日志，减少存储用量。签名任务限 35 分钟，IPA 保留一天。无授权不要改付费设置。私有库部分保护功能受套餐限制，不能配审批时仅让本人保有写权限，先检查默认分支 SHA 和全部脚本，再操作签名。
 
 Mac 本地选择 DEVELOPER_DIR=/Applications/Xcode_27.2.app/Contents/Developer，先 export 该变量。BUNDLE_ID=com.yourcompany.simpleplayer bash Scripts/generate.sh 可以覆盖标识；随后 open SimplePlayer.xcodeproj，选择共享 SimplePlayer 方案。若测试后要真机运行，先重新生成干净工程。测试工程的 Vendor/Generated 为模拟器专用合成资源。Xcode 自测用自动签名，Ad Hoc 导出工作流用手动签名。确认 Release 的 .app 无 Generated 文件夹。
 

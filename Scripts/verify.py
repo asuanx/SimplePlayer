@@ -35,7 +35,14 @@ display = Path("Scripts/display-check.sh").read_text(encoding="utf8")
 display_tests = set(re.findall(r"-only-testing:SimplePlayerUITests/PlayerFlow/(\w+)", display))
 assert display_tests and display_tests <= ui_tests, display_tests - ui_tests
 assert CASES.keys() <= ui_tests, CASES.keys() - ui_tests
-print(f"UI test references OK: {len(CASES)} recordings, {len(display_tests)} compact display cases")
+test_script = Path("Scripts/test.sh").read_text(encoding="utf8")
+shard_tests = re.findall(r"-only-testing:SimplePlayerUITests/PlayerFlow/(\w+)", test_script)
+assert len(shard_tests) == len(set(shard_tests)), "Duplicate UI test across CI shards"
+assert set(shard_tests) == ui_tests, (
+    f"CI UI shard mismatch: missing={sorted(ui_tests - set(shard_tests))}, "
+    f"extra={sorted(set(shard_tests) - ui_tests)}"
+)
+print(f"UI test references OK: {len(CASES)} recordings, {len(display_tests)} compact display cases, {len(shard_tests)} sharded CI cases")
 
 def unique_keys(pairs):
     result = {}

@@ -68,7 +68,7 @@ final class PlayerFlow: XCTestCase {
         let blankWaitStart = Date()
         XCTAssertTrue(caption.waitForNonExistence(timeout: 28))
         if Date().timeIntervalSince(blankWaitStart) >= 1.5 {
-            Thread.sleep(forTimeInterval: 12.8)
+            Thread.sleep(forTimeInterval: 12.0)
         }
         XCTAssertTrue(later.waitForExistence(timeout: 36))
         capture(name + "-29")
@@ -374,6 +374,14 @@ final class PlayerFlow: XCTestCase {
         XCTAssertTrue(app.buttons["captionsMenu"].waitForExistence(timeout: 6))
         XCTAssertTrue(app.staticTexts["caption"].waitForExistence(timeout: 4))
         // 2. Picture fill toggle on and off.
+        // Pause on cue 1 before menu interaction so slow CI cannot advance the 40 s clip
+        // past cue 2 (38 s) or to ended (40 s) while waiting for the menu animation.
+        _ = pauseCompatible(app)
+        if !earlier.exists {
+            ensureCompatibleControls(app).adjust(toNormalizedSliderPosition: 0.05)
+            XCTAssertTrue(earlier.waitForExistence(timeout: 6))
+        }
+        waitForControlsToHide(app)
         app.buttons["playbackMenu"].tap()
         let fill = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "填充画面")).firstMatch
         XCTAssertTrue(fill.waitForExistence(timeout: 4))
@@ -492,6 +500,9 @@ final class PlayerFlow: XCTestCase {
         app.buttons["启用字幕"].tap()
         XCTAssertTrue(text.waitForExistence(timeout: 8))
         // 3. Edit offset and subtitle style in the caption settings sheet.
+        // Pause while cue 1 is active so Daybreak.mp4 cannot cross the 22.5 s blank gap or
+        // 40 s end mid-tap (which would dynamically insert "跳到首条" and shift offsetInput).
+        _ = pauseCompatible(app)
         openCaptionSettings(app, photos: false, waitForReceipt: false)
         let input = app.textFields["offsetInput"]
         XCTAssertTrue(input.waitForExistence(timeout: 5))
@@ -547,7 +558,7 @@ final class PlayerFlow: XCTestCase {
         XCTAssertTrue(later.waitForExistence(timeout: 6))
         if timeline.exists {
             tapPicture(app)
-            Thread.sleep(forTimeInterval: 0.4)
+            try await Task.sleep(for: .milliseconds(400))
         }
         if timeline.exists {
             XCTAssertTrue(timeline.waitForNonExistence(timeout: 5))

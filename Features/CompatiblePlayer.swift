@@ -931,7 +931,7 @@ private struct CompatibleProgress: View {
         .padding(.top, 12)
         .background(LinearGradient(colors: [.clear, .black.opacity(0.74)],
                                    startPoint: .top, endPoint: .bottom)
-                        .ignoresSafeArea(edges: [.bottom, .horizontal]))
+                        .ignoresSafeArea(edges: immersive ? [.bottom, .horizontal] : [.horizontal]))
         .onDisappear {
             if dragging { dragging = false }
             scrub = nil
