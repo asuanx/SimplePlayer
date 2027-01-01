@@ -579,6 +579,18 @@ final class PlayerFlow: XCTestCase {
         }
         XCTAssertTrue(later.exists)
         XCTAssertFalse(timeline.exists)
+        // Rewind near the start while still paused, then hide controls before the center double-tap
+        // play/pause test so the 40 s clip has ~38 s of runway and cannot reach 0:40 (.ended, where
+        // controls intentionally remain visible for replay).
+        ensureCompatibleControls(app).adjust(toNormalizedSliderPosition: 0.05)
+        XCTAssertTrue(earlier.waitForExistence(timeout: 6))
+        if timeline.exists {
+            tapPicture(app)
+            try await Task.sleep(for: .milliseconds(400))
+        }
+        if timeline.exists {
+            XCTAssertTrue(timeline.waitForNonExistence(timeout: 5))
+        }
         // Center double-tap while hidden must not be swallowed by the newly appeared play button:
         // verify it actually transitions paused -> playing (controls stay hidden), then playing -> paused.
         let playingPlayButton = app.buttons.matching(NSPredicate(format: "identifier == %@ AND label == %@", "compatPlay", "暂停")).firstMatch
@@ -592,10 +604,13 @@ final class PlayerFlow: XCTestCase {
         XCTAssertTrue(timeline.waitForNonExistence(timeout: 2))
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.50)).doubleTap()
         XCTAssertTrue(timeline.waitForNonExistence(timeout: 2))
-        // Single-tap reveals controls promptly, confirming playback paused, and visible double-tap restores visibility.
+        // Single-tap reveals controls promptly, confirming playback paused, and visible double-tap keeps controls visible.
         tapPicture(app)
         XCTAssertTrue(timeline.waitForExistence(timeout: 2))
         XCTAssertTrue(pausedPlayButton.waitForExistence(timeout: 3))
+        ensureCompatibleControls(app).adjust(toNormalizedSliderPosition: 0.72)
+        XCTAssertTrue(later.waitForExistence(timeout: 6))
+        _ = revealFreshCompatibleControls(app)
         for _ in 0..<2 {
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.18, dy: 0.30)).doubleTap()
             XCTAssertTrue(timeline.exists)
