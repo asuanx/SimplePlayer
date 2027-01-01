@@ -5,6 +5,10 @@ on:
   pull_request:
   workflow_dispatch:
     inputs:
+      run_ui:
+        description: "运行全部 12 项 UI 回归测试（关闭仅跑编译、单测与真机无签名构建）"
+        type: boolean
+        default: true
       display_checks:
         description: "附加小屏深色、大字与高对比度模拟器检查"
         type: boolean
@@ -23,45 +27,9 @@ concurrency:
   group: sim-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  unit-and-release:
+  test:
     runs-on: xcode-27
-    timeout-minutes: 20
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - name: Cache locked Vendor archives
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
-        with:
-          path: |
-            Vendor/vlc.tar.xz
-            Vendor/xcodegen.zip
-          key: vendor-${{ hashFiles('Dependencies.lock.json') }}
-      - name: Run unit and integration tests
-        run: bash Scripts/test.sh
-        env:
-          TEST_SCOPE: unit
-      - name: Build unsigned iPhone Release
-        if: ${{ !cancelled() }}
-        run: bash Scripts/device-build.sh
-      - name: Save unit and Release logs
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: unit-and-release-results
-          path: out/*.log
-          retention-days: 2
-          if-no-files-found: error
-
-  ui-tests:
-    runs-on: xcode-27
-    timeout-minutes: 25
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [ui-media, ui-interactions]
+    timeout-minutes: 40
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
       REPORT_FILES: |
@@ -78,28 +46,28 @@ jobs:
         with:
           persist-credentials: false
       - name: Cache locked Vendor archives
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: |
             Vendor/vlc.tar.xz
             Vendor/xcodegen.zip
           key: vendor-${{ hashFiles('Dependencies.lock.json') }}
-      - name: Run UI shard (${{ matrix.shard }})
-        run: bash Scripts/test.sh
+      - run: bash Scripts/test.sh
         env:
-          TEST_SCOPE: ${{ matrix.shard }}
+          TEST_SCOPE: ${{ (github.event_name == 'workflow_dispatch' && !inputs.run_ui) && 'unit' || 'all' }}
           RECORD_PLAYER: ${{ inputs.record_ui && '1' || '0' }}
           CONCISE_REPORT: ${{ inputs.concise_report && '1' || '0' }}
-      - name: Run compact display checks
-        if: ${{ !cancelled() && inputs.display_checks && matrix.shard == 'ui-interactions' }}
+      - if: ${{ !cancelled() && inputs.display_checks && (github.event_name != 'workflow_dispatch' || inputs.run_ui) }}
         run: bash Scripts/display-check.sh
+      - if: ${{ !cancelled() }}
+        run: bash Scripts/device-build.sh
       - name: Save simulator evidence
         id: upload_result
         if: always()
         continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: simulator-results-${{ matrix.shard }}
+          name: simulator-results
           path: ${{ env.REPORT_FILES }}
           retention-days: 2
           if-no-files-found: error
@@ -110,7 +78,7 @@ jobs:
         if: ${{ !cancelled() && steps.upload_result.outcome == 'failure' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: simulator-results-${{ matrix.shard }}-retry
+          name: simulator-results-retry
           path: ${{ env.REPORT_FILES }}
           retention-days: 2
           if-no-files-found: error
