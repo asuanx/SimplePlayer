@@ -286,7 +286,7 @@ private struct ABLoopControls: View {
             Text("设 A")
                 .lineLimit(1)
                 .minimumScaleFactor(fixed ? 1.0 : 0.8)
-                .frame(maxWidth: .infinity, minWidth: 44, minHeight: 44)
+                .frame(minWidth: 44, maxWidth: .infinity, minHeight: 44)
         }
         .buttonStyle(.bordered)
         .controlSize(.small)
@@ -302,7 +302,7 @@ private struct ABLoopControls: View {
             Text("设 B")
                 .lineLimit(1)
                 .minimumScaleFactor(fixed ? 1.0 : 0.8)
-                .frame(maxWidth: .infinity, minWidth: 44, minHeight: 44)
+                .frame(minWidth: 44, maxWidth: .infinity, minHeight: 44)
         }
         .buttonStyle(.bordered)
         .controlSize(.small)
@@ -319,7 +319,7 @@ private struct ABLoopControls: View {
             Text("清除")
                 .lineLimit(1)
                 .minimumScaleFactor(fixed ? 1.0 : 0.8)
-                .frame(maxWidth: fixed ? nil : .infinity, minWidth: 44, minHeight: 44)
+                .frame(minWidth: 44, maxWidth: fixed ? nil : .infinity, minHeight: 44)
         }
         .buttonStyle(.bordered)
         .controlSize(.small)

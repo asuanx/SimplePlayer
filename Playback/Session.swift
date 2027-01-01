@@ -3,6 +3,12 @@ import CoreMedia
 import UIKit
 import Observation
 
+private final class NotificationToken {
+    private let token: NSObjectProtocol
+    init(_ token: NSObjectProtocol) { self.token = token }
+    deinit { NotificationCenter.default.removeObserver(token) }
+}
+
 @MainActor @Observable final class Session {
     enum Phase { case idle, loading, playing, paused, ended, failed }
     let prefs: Preferences
@@ -65,7 +71,7 @@ import Observation
     private var originalBrightness: CGFloat?
     private var viewingBrightness: Double?
     private var writingBrightness = false
-    private var brightnessObserver: NSObjectProtocol?
+    @ObservationIgnored private var brightnessObserver: NotificationToken?
     private var access: Access?
     private var openedFileSizeBytes: Int64?
     private var pendingAudioTrack: (id: Int?, name: String?)?
@@ -118,7 +124,7 @@ import Observation
         rate = prefs.rate
         previousIdle = UIApplication.shared.isIdleTimerDisabled
         syncBrightness()
-        brightnessObserver = NotificationCenter.default.addObserver(
+        brightnessObserver = NotificationToken(NotificationCenter.default.addObserver(
             forName: UIScreen.brightnessDidChangeNotification,
             object: nil,
             queue: .main
@@ -131,13 +137,7 @@ import Observation
                     self.originalBrightness = CGFloat(current)
                 }
             }
-        }
-    }
-
-    deinit {
-        if let brightnessObserver {
-            NotificationCenter.default.removeObserver(brightnessObserver)
-        }
+        })
     }
 
     var enabled: Bool { timeline != nil && entry?.disabled == false }
