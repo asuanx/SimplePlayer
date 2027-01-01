@@ -1,10 +1,17 @@
 import XCTest
+import AVFoundation
 import UIKit
 import MediaPlayer
 import SwiftData
 @testable import SimplePlayer
 
 final class Integration: XCTestCase {
+    @MainActor private func isolatedPreferences() throws -> Preferences {
+        let domain = "SimplePlayer.Tests." + UUID().uuidString
+        addTeardownBlock { UserDefaults.standard.removePersistentDomain(forName: domain) }
+        return Preferences(defaults: try XCTUnwrap(UserDefaults(suiteName: domain)))
+    }
+
     @MainActor func testHistory() throws {
         let db = Library(inMemory: true)
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".srt")
@@ -69,13 +76,44 @@ final class Integration: XCTestCase {
         let sample = Bundle.main.bundleURL.appendingPathComponent("Generated/av.mp4")
         try XCTSkipUnless(FileManager.default.fileExists(atPath: sample.path), "Use Scripts/test.sh to include synthetic fixtures")
         let db = Library(inMemory: true)
-        let player = Session(Preferences(), db)
+        let player = Session(try isolatedPreferences(), db)
         defer { player.close() }
+        let firstOpen = player.openEvent
         player.open(sample)
+        XCTAssertNotEqual(player.openEvent, firstOpen)
         for _ in 0..<300 where player.position < 300 && player.phase != .failed {
             try await Task.sleep(for: .milliseconds(50))
         }
-        XCTAssertTrue(player.engine is NativeEngine)
+        weak var detachedLayer: AVPlayerLayer?
+        do {
+            let native = try XCTUnwrap(player.engine as? NativeEngine)
+            let surfaceLayer = try XCTUnwrap(native.surface.layer as? AVPlayerLayer)
+            detachedLayer = surfaceLayer
+            XCTAssertTrue(surfaceLayer.player === native.player)
+            XCTAssertEqual(surfaceLayer.videoGravity, .resizeAspect)
+            let initialFit = try XCTUnwrap(native.fittedSize)
+            XCTAssertGreaterThan(initialFit.width, 0)
+            XCTAssertGreaterThan(initialFit.height, 0)
+            var geometryCalls = 0
+            let priorGeometry = native.onGeometryChange
+            native.onGeometryChange = {
+                geometryCalls += 1
+                priorGeometry?()
+            }
+            player.fill = true
+            XCTAssertEqual(surfaceLayer.videoGravity, .resizeAspectFill)
+            XCTAssertNil(native.fittedSize)
+            XCTAssertGreaterThanOrEqual(geometryCalls, 1)
+            player.fill = false
+            XCTAssertEqual(surfaceLayer.videoGravity, .resizeAspect)
+            let restoredFit = try XCTUnwrap(native.fittedSize)
+            XCTAssertGreaterThan(restoredFit.width, 0)
+            XCTAssertGreaterThan(restoredFit.height, 0)
+            native.onGeometryChange = priorGeometry
+        }
+        XCTAssertNotNil(player.mediaDetails)
+        XCTAssertGreaterThan(player.mediaDetails?.width ?? 0, 0)
+        XCTAssertGreaterThan(player.mediaDetails?.height ?? 0, 0)
         XCTAssertGreaterThan(player.position, 0)
         XCTAssertGreaterThan(player.duration, 34000)
         player.pause()
@@ -95,6 +133,7 @@ final class Integration: XCTestCase {
         player.setOffset(-1000)
         let released = { [weak engine = player.engine] in engine == nil }
         player.close()
+        XCTAssertNil(detachedLayer?.player)
         XCTAssertTrue(released())
         XCTAssertEqual(db.entries.first?.offset, -1000)
         XCTAssertNil(player.engine)
@@ -102,7 +141,7 @@ final class Integration: XCTestCase {
     }
 
     @MainActor func testFailedImportKeepsPrevious() async throws {
-        let session = Session(Preferences(), Library(inMemory: true))
+        let session = Session(try isolatedPreferences(), Library(inMemory: true))
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".srt")
         try Data("00:00:01,000 --> 00:00:02,000\n旧字幕".utf8).write(to: url)
         defer { try? FileManager.default.removeItem(at: url) }
@@ -177,7 +216,7 @@ final class Integration: XCTestCase {
 
     @MainActor func testCaptionSelectionAndJump() async throws {
         let folder = Bundle.main.bundleURL.appendingPathComponent("Generated")
-        let session = Session(Preferences(), Library(inMemory: true))
+        let session = Session(try isolatedPreferences(), Library(inMemory: true))
         defer { session.close() }
         session.open(folder.appendingPathComponent("First Light.mp4"))
         for _ in 0..<160 where session.position == 0 && session.phase != .failed {
@@ -240,7 +279,7 @@ final class Integration: XCTestCase {
     @MainActor func testChooseEncodingOpensPickerAndSafeColorFallback() async throws {
         let fallback = UIColor(rgb: [])
         XCTAssertEqual(fallback, UIColor(white: 1, alpha: 1))
-        let session = Session(Preferences(), Library(inMemory: true))
+        let session = Session(try isolatedPreferences(), Library(inMemory: true))
         defer { session.close() }
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".srt")
         try Data("1\n00:00:01,000 --> 00:00:03,000\n中文字幕".utf8).write(to: url)
@@ -252,8 +291,10 @@ final class Integration: XCTestCase {
         session.setSleepTimer(.minutes15)
         XCTAssertEqual(session.sleepTimer, .minutes15)
         XCTAssertNotNil(session.sleepDeadline)
+        XCTAssertEqual(session.sleepRemainingMinutes, 15)
         session.setSleepTimer(.off)
         XCTAssertNil(session.sleepDeadline)
+        XCTAssertNil(session.sleepRemainingMinutes)
     }
 
     @MainActor func testSpeedBoostCueNavigationAndPreferences() async throws {
@@ -446,5 +487,134 @@ final class Integration: XCTestCase {
         session.resumeFromForeground()
         XCTAssertFalse(session.playing)
         XCTAssertNotNil(MPNowPlayingInfoCenter.default().nowPlayingInfo)
+    }
+
+    @MainActor func testMKVAutoFallbackWithoutForceVLC() async throws {
+        let sample = Bundle.main.bundleURL.appendingPathComponent("Generated/av.mkv")
+        try XCTSkipUnless(FileManager.default.fileExists(atPath: sample.path), "Use Scripts/test.sh to include synthetic fixtures")
+        let prefs = try isolatedPreferences()
+        let session = Session(prefs, Library(inMemory: true))
+        defer { session.close() }
+        session.open(sample, forceVLC: false)
+        for _ in 0..<200 where session.engine == nil && session.phase != .failed {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertTrue(session.engine is CompatibleEngine)
+        XCTAssertNotEqual(session.phase, .failed)
+        XCTAssertTrue(session.supportsAudioDelay)
+        session.setAudioDelay(9999)
+        XCTAssertEqual(session.audioDelayMs, 5000)
+        session.setAudioDelay(-9999)
+        XCTAssertEqual(session.audioDelayMs, -5000)
+        session.setAudioDelay(0)
+        session.fill = true
+        XCTAssertNil(session.engine?.fittedSize)
+        session.fill = false
+        XCTAssertNotNil(session.engine?.fittedSize)
+        let released = { [weak engine = session.engine] in engine == nil }
+        session.close()
+        XCTAssertTrue(released())
+    }
+
+    @MainActor func testCorruptWatchRowPreservesValidEntriesAndPerVideoSettings() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = dir.appendingPathComponent("resilient.store")
+        let video = dir.appendingPathComponent("clip.mp4")
+        try Data("stub".utf8).write(to: video)
+
+        let config = ModelConfiguration(url: store, cloudKitDatabase: .none)
+        let container = try ModelContainer(for: Watch.self, EncodingChoice.self, configurations: config)
+        let rawContext = ModelContext(container)
+        let valid = Entry(video: try FileRef.make(video))
+        rawContext.insert(Watch(id: valid.id, data: try JSONEncoder().encode(valid)))
+        rawContext.insert(Watch(id: UUID(), data: Data("not-json".utf8)))
+        try rawContext.save()
+
+        let db = Library(config: config)
+        XCTAssertFalse(db.failed)
+        XCTAssertEqual(db.entries.map(\.id), [valid.id])
+
+        // Style presets preserve non-color/stroke fields and round-trip via matching(_:).
+        var style = CaptionStyle()
+        style.size = 28
+        style.spacing = 6
+        style.elevation = 0.25
+        style.mode = .chineseFirst
+        XCTAssertEqual(CaptionStylePreset.matching(style), .standard)
+        CaptionStylePreset.cinemaYellow.apply(to: &style)
+        XCTAssertEqual(CaptionStylePreset.matching(style), .cinemaYellow)
+        XCTAssertEqual(style.size, 28)
+        XCTAssertEqual(style.spacing, 6)
+        XCTAssertEqual(style.elevation, 0.25)
+        XCTAssertEqual(style.mode, .chineseFirst)
+
+        // Per-video settings, subtitle alignment, and A-B loop lifecycle.
+        let sample = Bundle.main.bundleURL.appendingPathComponent("Generated/First Light.mp4")
+        try XCTSkipUnless(FileManager.default.fileExists(atPath: sample.path), "Use Scripts/test.sh to include synthetic fixtures")
+        let prefs = try isolatedPreferences()
+        prefs.rate = 0.0
+        XCTAssertEqual(prefs.rate, 0.5)
+        prefs.rate = 1.0
+        let memDB = Library(inMemory: true)
+        let session = Session(prefs, memDB)
+        defer { session.close() }
+        session.open(sample)
+        for _ in 0..<200 where (!session.playing || session.position == 0) && session.phase != .failed {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        session.pause()
+        session.setSpeed(1.5)
+        session.fill = true
+        XCTAssertTrue(session.canBoostSpeed)
+
+        // A-B loop & cue alignment (manual seek preserves pending Point A, cancels active loop).
+        session.seek(2000)
+        for _ in 0..<100 where abs((session.engine?.milliseconds ?? -1) - 2000) > 250 {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        session.setABPointA()
+        let pointA = session.position
+        XCTAssertEqual(session.abLoop, .pointA(pointA))
+        session.seek(4000)
+        XCTAssertEqual(session.abLoop, .pointA(pointA))
+        for _ in 0..<100 where abs((session.engine?.milliseconds ?? -1) - 4000) > 250 {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertTrue(session.setABPointB())
+        XCTAssertTrue(session.abLoop.isActive)
+        session.seek(6000)
+        XCTAssertEqual(session.abLoop, .off)
+        for _ in 0..<100 where abs((session.engine?.milliseconds ?? -1) - 6000) > 250 {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        session.setABPointA()
+        XCTAssertTrue(session.abLoop.pointA != nil)
+        session.clearABLoop()
+        XCTAssertEqual(session.abLoop, .off)
+
+        let srt = Bundle.main.bundleURL.appendingPathComponent("Generated/Lake.srt")
+        session.loadText(url: srt)
+        for _ in 0..<160 where session.reading { try await Task.sleep(for: .milliseconds(25)) }
+        let cue = try XCTUnwrap(session.timeline?.cues.first)
+        session.alignSubtitle(to: cue)
+        XCTAssertEqual(session.offset, PlaybackRules.alignedSubtitleOffset(cueStart: cue.start, playbackPosition: session.position))
+        session.setOffset(0)
+        XCTAssertTrue(session.repeatCue(cue))
+        XCTAssertTrue(session.isRepeatingCue)
+
+        session.close()
+        let saved = try XCTUnwrap(memDB.entries.first)
+        XCTAssertEqual(saved.playbackRate, 1.5)
+        XCTAssertEqual(saved.fillScreen, true)
+
+        // Reopen honors saved playbackRate & fillScreen when rememberVideoSettings is true.
+        session.open(restore: saved)
+        for _ in 0..<200 where (!session.playing || session.position == 0) && session.phase != .failed {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertEqual(session.rate, 1.5, accuracy: 0.01)
+        XCTAssertTrue(session.fill)
     }
 }

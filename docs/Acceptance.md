@@ -2,6 +2,29 @@
 
 执行 Scripts/check.ps1、Scripts/test.sh，真机安装流程见 [Build.md](Build.md)。下表区分 Windows 逻辑、iPhone 模拟器和实机。各文件路径相对仓库根目录。
 
+## 2027-01-01 全面缺陷修复、性能优化与开源播放器能力扩展（本地工作区）
+
+本节对应在统一播放界面改动之上完成的全面代码审查、P0/P1 缺陷修复、性能优化、6 项开源播放器能力扩展及测试/脚本/CI 加固：
+- **核心与播放稳定性修复**：消除字幕边界触发的 1–2 次/秒 SwiftData 主线程写风暴（`PlaybackEngine.wake` 区分 `jumped`）、`Library.init` 逐条 `compactMap` 防单条损坏清库、`NativeEngine` 缓冲态保活与续播定位等待/KVO 释放顺序、兼容扩展名直接路由至 `CompatibleEngine`（截断 MP4 仍判 `.corrupt`）、`CompatibleEngine` 续播静音防 0:00 杂音与重播缓存重置、后台停用音频会话、外部亮度通知追踪、`/var`↔`/private/var` 路径规范化、188/192 字节重复 TS/M2TS 校验、`NSFileCoordinator` 取消桥接及 `App/Info.plist` 扩展至 10 组导入 UTI。
+- **界面交互、字幕与性能**：播完常驻控制区与「重新播放」、锁屏同步锁定方向、VoiceOver 停用增强手势、加载期忽略画面点击、`isControlsVisible` 实时闭包与单指触控追踪、`CaptionsMenuView`/`PlaybackMenuView`/`CaptionBrowserRow` 观察隔离、18 条预编译正则 + ASCII 守卫 + `Unicode.Scalar` 中文识别、双事件双语对（`Cue.renderLines`）、VTT `Style`/`Region` 队列 ID 与对白 `-->` 保护、`previousCue` 首条前防前跳、扩展/数值 HTML 实体、ASS `Bold >= 600`、Apple Big5 HKSCS/CP950 回退、宽描边背景内边距与 `0.005` 位置阈值同步、44 pt 热区补齐及本地化词条双向齐平（266 条简中词条，0 缺失、0 冗余）。
+- **新增能力（参考 VLC-iOS / Swiftfin / KSPlayer / IINA，零新增第三方依赖）**：按视频记忆播放参数、字幕浏览「定位当前 / 对齐至此 / 循环此句」、渐进式 A–B 区间循环、按需情境状态胶囊与统一寻址 HUD（含章节触觉与上滑取消）、4 组字幕样式预设、首页/副本原生搜索与可折叠媒体信息面板。
+- **测试、脚本与 CI 加固**：修复 `Tests/UI/PlayerFlow.swift` 在 iPhone SE 辅助大字 + `controls = 0` 下的底界断言、`ui.reference`/`ui.portrait` 净画面等待、抽屉校验前暂停防跨空白段及 `testNativeInteractions` 控件刷新与方向/返回逻辑；`Scripts/verify.py` 剥离注释后静态拦截 `AVKit`/`AVPlayerViewController`/`NativeSurface`/多行空 `Button` 并校验 10 组 UTI；`Scripts/core.ps1` 加 `-swift-version 5` 并纳入 `Storage/Library.swift` 编译验证；`Scripts/test.sh` 补齐精简导出 trap 兜底、`Scripts/generate.sh` 校验 `Vendor/Generated` 注入、`Scripts/device-build.sh` 增检 `FORCE_VLC`、`.github/workflows/simulator.yml` 超时提升至 40 分钟并改为 `!cancelled()`。
+
+|编号|已验证范围（Windows 本地）|未验证和复现方法|
+|---|---|---|
+|P01–P03、H01、F01–F02|Windows 运行 `Scripts/check.ps1`（PowerShell 5.1；本机无 `pwsh`）全绿：`Tests/Core/Regression.swift` 以 Swift 5 模式通过 **1,927** 项核心断言（含 `Subtitles/*`、`Playback/Rules.swift` 与 `Storage/Library.swift` 的 `Entry` 兼容解码/往返及 `CaptionStylePreset`）；`Tests/Windows/FileTests.swift` 通过过期书签刷新、伪 TS 拒绝、188/192 字节 TS/M2TS 校验及副本规范路径增删测试。|Windows 语法解析与替身测试不代替 Xcode iOS SDK 编译、类型检查或运行。需在 Mac / 云端运行 `bash Scripts/test.sh`（覆盖更新后的 `Integration.swift`、`PlaybackContinuity.swift` 与 `PlayerFlow.swift`）、`bash Scripts/display-check.sh`（iPhone SE 深色大字高对比）与 `bash Scripts/device-build.sh`。|
+|S01–S04、U01–U03|全仓 `App/Features/Playback/Subtitles/Storage/Tests` 与 `Scripts/export-recording.swift` 通过 `swiftc -frontend -parse -swift-version 5`；266 条简中本地化目录完整且与源码对齐；`Scripts/verify.py` 静态禁令（含自测）、10 组 UTI、字体字形（44,810）与依赖/素材 SHA-256 全部通过；4 种格式 + 3 场景 FFmpeg 解码/定位/2× 与截断拒绝通过。|SwiftUI/UIKit 真机交互（播完重播、锁屏方向、A–B 循环、字幕对齐、样式预设、手势上滑取消、章节触觉、MPVolumeView、外部亮度变化、VoiceOver、Face ID 应用锁与 30 分钟 >2 GB 长播）及本人原始 462 条 SRT 均待 iOS 模拟器与真机实测。|
+|R01、B01、B02|委托书 `SimplePlayer.md` 与 `docs/Requirements.md` 逐字节 SHA-256 一致；6 项 Shell `bash -n`（LF）、`actionlint`（0 错误）、13 组坏 OTA 链接/8 组描述文件/4 组签名身份测试及 `git diff --check` 全部通过。|本次未触发 GitHub Actions、无签名真机编译、签名导出、Ad Hoc / TestFlight 分发或真机安装。|
+
+## 2026-12-31 移除原生 AVPlayerViewController，统一播放界面与全屏字幕刷新
+
+应用户反馈与要求（系统原生 `AVPlayerViewController` 全屏期间外挂字幕卡住不动，且两套播放界面割裂），移除 `AVKit` / `AVPlayerViewController` / `NativeSurface`：`NativeEngine` 保留 `AVFoundation` 硬件解码并改用公开 `AVPlayerLayer`（`NativePlayerView`）实现统一 `PlaybackEngine` 渲染接口，两条解码路径全部接入 `CompatiblePlayer` + `PlayerSurfaceHost` + `CompatibleSurface` 与沉浸式横屏全屏。`PlayerSurfaceHost` 在 SwiftUI `View.body` 中独立读取 `session.active`、字幕样式、行序与手势状态并作为值参数驱动 `CaptionOverlay`，避免模态系统全屏暂停刷新。设计例外与原因已记入 [Design.md](Design.md) 与 [Architecture.md](Architecture.md)，原始委托书与需求副本保持逐字节一致。
+
+|编号|已验证范围（Windows 本地）|未验证和复现方法|
+|---|---|---|
+|P01、P02、U02、S03|Windows 运行 `Scripts/check.ps1` 通过：Swift 5 核心断言 1,773 项、合成文件与授权替身测试、全仓 Swift 语法解析、209 条中文词条、资源/字体/依赖 SHA-256、静态禁令（无 `AVKit` / 私有 API / 假按钮）、4 种格式 + 3 场景 FFmpeg 解码定位与 2× 检查、Shell 语法、actionlint 及 `git diff --check`。另在 Windows 以 `swiftc -parse-as-library -swift-version 5` 独立编译验证 `any PlaybackEngine` 协议存在类型、`ObjectIdentifier` 身份比对、`[weak engine]` 弱引用捕获及 `onGeometryChange` 回调。|Windows 语法解析与逻辑验证不代替 Xcode iOS SDK 编译和运行。需在 Mac / 云端运行 `bash Scripts/test.sh`（覆盖已更新的 `Integration.testRealPlaybackAndCleanup` 中 `AVPlayerLayer` 与 `fill` 切换检查，以及 `PlayerFlow.testNativeScenery` / `testNativeInteractions` 中 MP4 统一沉浸全屏、全屏内字幕正反向跳转实时刷新与抽屉稳定断言）、`bash Scripts/display-check.sh`、`bash Scripts/device-build.sh`，并在真机实测 MP4/MOV/HEVC 与 MKV/AVI 统一播放界面、全屏旋转、字幕同步、亮度/音量与手势。|
+|R01、B01|委托书 `SimplePlayer.md` 与 `docs/Requirements.md` 逐字节 SHA-256 一致；UI 录屏（3 项）与小屏（3 项）用例引用校验通过。|本次未触发 GitHub Actions、无签名构建、签名导出或真机安装。|
+
 ## 2026-12-31 兼容播放的单击与双击
 
 本节更新下方上一版的手势方案。单击不再先显示控件再回滚，也移除了 360 ms 按钮保护。实现见 `Features/CompatibleSurface.swift`、`Features/CompatiblePlayer.swift`、`Playback/Rules.swift`。

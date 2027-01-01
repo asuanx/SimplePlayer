@@ -8,7 +8,7 @@ if (Test-Path .local/kit/LocalApp/Programs/Swift) {
 }
 New-Item -ItemType Directory -Force .build | Out-Null
 swiftc --version
-swiftc -swift-version 5 Subtitles/Decoder.swift Subtitles/Parser.swift Subtitles/Timeline.swift Subtitles/CaptionLayout.swift Playback/Rules.swift Tests/Core/Regression.swift -o .build/core.exe
+swiftc -swift-version 5 Subtitles/Decoder.swift Subtitles/Parser.swift Subtitles/Timeline.swift Subtitles/CaptionLayout.swift Playback/Rules.swift Storage/Library.swift Tests/Core/Regression.swift -o .build/core.exe
 if ($LASTEXITCODE) { throw 'Swift compilation failed' }
 & .build/core.exe
 if ($LASTEXITCODE) { throw 'Regression failed' }
@@ -16,8 +16,8 @@ swiftc -swift-version 5 Subtitles/Decoder.swift Subtitles/Parser.swift Subtitles
 if ($LASTEXITCODE) { throw 'File handling compilation failed' }
 & .build/file-tests.exe
 if ($LASTEXITCODE) { throw 'File handling regression failed' }
-swiftc -frontend -parse Scripts/export-recording.swift
+swiftc -frontend -parse -swift-version 5 Scripts/export-recording.swift
 if ($LASTEXITCODE) { throw 'Recording utility parse failed' }
 $files = Get-ChildItem -Recurse App,Features,Playback,Storage,Subtitles,Tests -Filter '*.swift'
-swiftc -frontend -parse $files.FullName
+swiftc -frontend -parse -swift-version 5 $files.FullName
 if ($LASTEXITCODE) { throw 'Swift parse failed' }

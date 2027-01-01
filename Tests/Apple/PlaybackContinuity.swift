@@ -300,4 +300,17 @@ final class PlaybackContinuity: XCTestCase {
         XCTAssertNil(result.match)
         XCTAssertNil(result.refreshedFolder)
     }
+
+    @MainActor func testBackgroundDeactivatesAndForegroundResumesCleanly() async throws {
+        let session = Session(try preferences(), Library(inMemory: true))
+        defer { session.close() }
+        session.open(fixture("av.mp4"))
+        try await waitFor { session.playing && session.position > 0 }
+        session.suspendForBackground()
+        XCTAssertFalse(session.playing)
+        session.resumeFromForeground()
+        XCTAssertFalse(session.playing)
+        session.toggle()
+        try await waitFor { session.playing }
+    }
 }

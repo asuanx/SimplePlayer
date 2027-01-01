@@ -53,10 +53,19 @@ final class Access {
         let values = try? url.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey, .isUbiquitousItemKey])
         if values?.ubiquitousItemDownloadingStatus == .notDownloaded { throw Failure.cloud }
         let coordinator = NSFileCoordinator(filePresenter: nil)
+        #if !os(Windows)
+        if let box = FileOperationCancel.box {
+            let alive = box.register { [weak coordinator] in coordinator?.cancel() }
+            if !alive { throw CancellationError() }
+        }
+        #endif
         var coordination: NSError?
         var result: Result<T, Error>?
         coordinator.coordinate(readingItemAt: url, options: .withoutChanges, error: &coordination) { actual in
             result = Result { try work(actual) }
+        }
+        if (Task.isCancelled || FileOperationCancel.box?.isCancelled == true) && result == nil {
+            throw CancellationError()
         }
         guard let result else { throw values?.isUbiquitousItem == true ? Failure.cloud : Failure.permission }
         return try result.get()
@@ -67,6 +76,7 @@ struct OpenVideo {
     let access: Access
     let ref: FileRef
     var refreshedBookmark = false
+    var fileSizeBytes: Int64? = nil
 }
 
 struct ImportedText {
@@ -94,6 +104,10 @@ enum LocalFiles {
         return name
     }
 
+    private static func canonicalDirectory(_ url: URL) -> URL {
+        url.resolvingSymlinksInPath().standardizedFileURL
+    }
+
     static func localCopies() throws -> [URL] {
         guard FileManager.default.fileExists(atPath: copies.path) else { return [] }
         return try FileManager.default.contentsOfDirectory(at: copies, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)
@@ -102,14 +116,23 @@ enum LocalFiles {
     }
 
     static func localCopyItems() throws -> [LocalCopy] {
-        try localCopies().map { url in
-            let size = Int64((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
-            return LocalCopy(url: url, name: copyDisplayName(url), size: max(0, size))
-        }
+        guard FileManager.default.fileExists(atPath: copies.path) else { return [] }
+        let urls = try FileManager.default.contentsOfDirectory(
+            at: copies,
+            includingPropertiesForKeys: [.fileSizeKey],
+            options: .skipsHiddenFiles
+        )
+        return urls
+            .filter { UUID(uuidString: String($0.lastPathComponent.prefix(36))) != nil }
+            .sorted { copyDisplayName($0).localizedStandardCompare(copyDisplayName($1)) == .orderedAscending }
+            .map { url in
+                let size = Int64((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+                return LocalCopy(url: url, name: copyDisplayName(url), size: max(0, size))
+            }
     }
 
     static func deleteCopy(_ url: URL) throws {
-        guard url.deletingLastPathComponent().standardizedFileURL == copies.standardizedFileURL else {
+        guard canonicalDirectory(url.deletingLastPathComponent()) == canonicalDirectory(copies) else {
             throw Failure.permission
         }
         try FileManager.default.removeItem(at: url)
@@ -131,26 +154,31 @@ enum LocalFiles {
             let header = [UInt8](try source.read(upToCount: 4096) ?? Data())
             guard header.count >= 16 else { throw Failure.corrupt }
             let tag = String(decoding: header[4..<8], as: UTF8.self)
+            let isTS = header.count >= 189 && header[0] == 0x47 && header[188] == 0x47
+            let isM2TS = header.count >= 197 && header[4] == 0x47 && header[196] == 0x47
             let known = ["ftyp","moov","mdat","wide","free","skip","pnot"].contains(tag)
                 || header.starts(with: [0x1a,0x45,0xdf,0xa3])
                 || (header.starts(with: "RIFF".utf8) && header[8..<12].elementsEqual("AVI ".utf8))
                 || header.starts(with: [0,0,1]) || header.starts(with: "FLV".utf8)
-                || header.starts(with: [0x30,0x26,0xb2,0x75]) || header[0] == 0x47 || header[4] == 0x47
+                || header.starts(with: [0x30,0x26,0xb2,0x75]) || isTS || isM2TS
             guard known else { throw Failure.corrupt }
+            let fileSize = (try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize).map { Int64(max(0, $0)) }
             if !copy {
-                let local = url.deletingLastPathComponent().standardizedFileURL == copies.standardizedFileURL
+                let local = canonicalDirectory(url.deletingLastPathComponent()) == canonicalDirectory(copies)
                 var ref = try FileRef.make(url, copied: local)
                 if local { ref.name = copyDisplayName(url) }
-                return OpenVideo(access: access, ref: ref)
+                return OpenVideo(access: access, ref: ref, fileSizeBytes: fileSize)
             }
             var folder = copies
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            var flags = URLResourceValues()
-            flags.isExcludedFromBackup = true
-            try folder.setResourceValues(flags)
             let target = folder.appendingPathComponent(UUID().uuidString + "-" + url.lastPathComponent)
-            guard FileManager.default.createFile(atPath: target.path, contents: nil) else { throw Failure.storage }
+            var createdTarget = false
             do {
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                var flags = URLResourceValues()
+                flags.isExcludedFromBackup = true
+                try folder.setResourceValues(flags)
+                guard FileManager.default.createFile(atPath: target.path, contents: nil) else { throw Failure.storage }
+                createdTarget = true
                 let out = try FileHandle(forWritingTo: target)
                 defer { try? out.close() }
                 try source.seek(toOffset: 0)
@@ -161,9 +189,10 @@ enum LocalFiles {
                 try out.synchronize()
                 var ref = try FileRef.make(target, copied: true)
                 ref.name = url.lastPathComponent
-                return OpenVideo(access: Access(target), ref: ref)
+                let copiedSize = (try? target.resourceValues(forKeys: [.fileSizeKey]).fileSize).map { Int64(max(0, $0)) } ?? fileSize
+                return OpenVideo(access: Access(target), ref: ref, fileSizeBytes: copiedSize)
             } catch {
-                try? FileManager.default.removeItem(at: target)
+                if createdTarget { try? FileManager.default.removeItem(at: target) }
                 if error is CancellationError { throw error }
                 throw Failure.storage
             }
@@ -218,7 +247,54 @@ enum LocalFiles {
     }
 }
 
+private final class FileCancellationBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cancelled = false
+    private var handlers: [() -> Void] = []
+
+    var isCancelled: Bool {
+        lock.lock()
+        let value = cancelled
+        lock.unlock()
+        return value
+    }
+
+    func register(_ handler: @escaping () -> Void) -> Bool {
+        lock.lock()
+        let already = cancelled
+        if !already { handlers.append(handler) }
+        lock.unlock()
+        if already { handler() }
+        return !already
+    }
+
+    func cancel() {
+        lock.lock()
+        guard !cancelled else { lock.unlock(); return }
+        cancelled = true
+        let pending = handlers
+        handlers.removeAll()
+        lock.unlock()
+        for handler in pending { handler() }
+    }
+}
+
+private enum FileOperationCancel {
+    @TaskLocal static var box: FileCancellationBox?
+}
+
 func readOffMain<T>(_ work: @escaping () throws -> T) async throws -> T {
-    let job = Task.detached(priority: .userInitiated) { try work() }
-    return try await withTaskCancellationHandler(operation: { try await job.value }, onCancel: { job.cancel() })
+    let box = FileCancellationBox()
+    let job = Task.detached(priority: .userInitiated) {
+        try FileOperationCancel.$box.withValue(box) {
+            try work()
+        }
+    }
+    return try await withTaskCancellationHandler(
+        operation: { try await job.value },
+        onCancel: {
+            job.cancel()
+            box.cancel()
+        }
+    )
 }

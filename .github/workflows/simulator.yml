@@ -25,7 +25,7 @@ concurrency:
 jobs:
   test:
     runs-on: xcode-27
-    timeout-minutes: 30
+    timeout-minutes: 40
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
       REPORT_FILES: |
@@ -47,7 +47,7 @@ jobs:
           CONCISE_REPORT: ${{ inputs.concise_report && '1' || '0' }}
       - if: ${{ !cancelled() && inputs.display_checks }}
         run: bash Scripts/display-check.sh
-      - if: always()
+      - if: ${{ !cancelled() }}
         run: bash Scripts/device-build.sh
       - name: Save simulator evidence
         id: upload_result

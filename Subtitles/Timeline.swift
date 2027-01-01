@@ -23,10 +23,94 @@ enum LineOrder: String, Codable, CaseIterable {
     case translation = "首行是译文"
 }
 
+struct StyledCaptionLine: Equatable {
+    let text: String
+    let cue: Cue
+    let isSecondary: Bool
+}
+
 extension Cue {
+    static func isHanScalar(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.value {
+        case 0x3007,
+             0x3400...0x4DBF,
+             0x4E00...0x9FFF,
+             0xF900...0xFAFF,
+             0x20000...0x2A6DF,
+             0x2A700...0x2B73F,
+             0x2B740...0x2B81F,
+             0x2B820...0x2CEAF,
+             0x2CEB0...0x2EBEF,
+             0x2EBF0...0x2EE5F,
+             0x2F800...0x2FA1F,
+             0x30000...0x3134F,
+             0x31350...0x323AF:
+            return true
+        default:
+            return false
+        }
+    }
+
+    private static func isJapaneseOrKoreanScalar(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.value {
+        case 0x1100...0x11FF,
+             0x3040...0x309F,
+             0x30A0...0x30FF,
+             0x3130...0x318F,
+             0x31F0...0x31FF,
+             0xA960...0xA97F,
+             0xAC00...0xD7A3,
+             0xD7B0...0xD7FF,
+             0xFF66...0xFF9D:
+            return true
+        default:
+            return false
+        }
+    }
+
+    private static func containsLetter(_ text: String) -> Bool {
+        text.unicodeScalars.contains { scalar in
+            switch scalar.properties.generalCategory {
+            case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter:
+                return true
+            default:
+                return false
+            }
+        }
+    }
+
     static func isChineseLine(_ line: String) -> Bool {
-        line.range(of: #"\p{Han}"#, options: .regularExpression) != nil
-            && line.range(of: #"[ぁ-ヿ가-힣]"#, options: .regularExpression) == nil
+        var hasHan = false
+        for scalar in line.unicodeScalars {
+            if isJapaneseOrKoreanScalar(scalar) { return false }
+            if !hasHan && isHanScalar(scalar) { hasHan = true }
+        }
+        return hasHan
+    }
+
+    private static func formatBilingual(first: String, second: String,
+                                        firstIsChinese: Bool, secondIsChinese: Bool,
+                                        mode: Reading, order: LineOrder) -> String {
+        let blocks = [first, second]
+        let original: Int
+        switch order {
+        case .original: original = 0
+        case .translation: original = 1
+        case .automatic:
+            guard firstIsChinese != secondIsChinese,
+                  containsLetter(blocks[firstIsChinese ? 1 : 0])
+            else { return blocks.joined(separator: "\n") }
+            original = firstIsChinese ? 1 : 0
+        }
+        let translation = 1 - original
+        let chinese = firstIsChinese != secondIsChinese ? (firstIsChinese ? 0 : 1) : translation
+        switch mode {
+        case .chinese: return blocks[chinese]
+        case .original: return blocks[original]
+        case .originalFirst: return blocks[original] + "\n" + blocks[translation]
+        case .translationFirst: return blocks[translation] + "\n" + blocks[original]
+        case .chineseFirst: return blocks[chinese] + "\n" + blocks[1 - chinese]
+        }
     }
 
     func displayed(_ mode: Reading, order: LineOrder) -> String {
@@ -34,40 +118,86 @@ extension Cue {
         guard lines.count >= 2 else { return text }
         let han = lines.map(Self.isChineseLine)
         if lines.count == 2 {
-            let original: Int
-            switch order {
-            case .original: original = 0
-            case .translation: original = 1
-            case .automatic:
-                guard han[0] != han[1],
-                      lines[han[0] ? 1 : 0].range(of: #"\p{L}"#, options: .regularExpression) != nil
-                else { return text }
-                original = han[0] ? 1 : 0
-            }
-            let translation = 1 - original
-            let chinese = han[0] != han[1] ? (han[0] ? 0 : 1) : translation
-            switch mode {
-            case .chinese: return lines[chinese]
-            case .original: return lines[original]
-            case .originalFirst: return [lines[original], lines[translation]].joined(separator: "\n")
-            case .translationFirst: return [lines[translation], lines[original]].joined(separator: "\n")
-            case .chineseFirst: return [lines[chinese], lines[1 - chinese]].joined(separator: "\n")
-            }
+            return Self.formatBilingual(first: lines[0], second: lines[1],
+                                        firstIsChinese: han[0], secondIsChinese: han[1],
+                                        mode: mode, order: order)
         }
-        guard order == .automatic else { return text }
-        let transitions = zip(han, han.dropFirst()).filter { $0 != $1 }.count
+        var transitions = 0
+        var splitIndex = 0
+        for index in 1..<han.count where han[index] != han[index - 1] {
+            transitions += 1
+            splitIndex = index
+        }
         guard transitions == 1 else { return text }
-        let chineseLines = zip(lines, han).filter(\.1).map(\.0)
-        let otherLines = zip(lines, han).filter { !$0.1 }.map(\.0)
-        let otherText = otherLines.joined(separator: "\n")
-        guard otherText.range(of: #"\p{L}"#, options: .regularExpression) != nil else { return text }
-        let chineseText = chineseLines.joined(separator: "\n")
-        switch mode {
-        case .chinese: return chineseText
-        case .original: return otherText
-        case .originalFirst: return [otherText, chineseText].joined(separator: "\n")
-        case .translationFirst, .chineseFirst: return [chineseText, otherText].joined(separator: "\n")
+        let first = lines[..<splitIndex].joined(separator: "\n")
+        let second = lines[splitIndex...].joined(separator: "\n")
+        let nonChinese = han[0] ? second : first
+        guard Self.containsLetter(nonChinese) else { return text }
+        return Self.formatBilingual(first: first, second: second,
+                                    firstIsChinese: han[0], secondIsChinese: !han[0],
+                                    mode: mode, order: order)
+    }
+
+    /// Resolve active cues into display lines, handling both multi-line cues
+    /// and dual-event bilingual pairs (two simultaneous cues, one Chinese and
+    /// one non-Chinese) with consistent mode filtering and 84% secondary sizing.
+    static func renderLines(for cues: [Cue], mode: Reading, order: LineOrder) -> [StyledCaptionLine] {
+        if cues.count == 2 {
+            let firstLines = cues[0].text.components(separatedBy: "\n").filter { !$0.isEmpty }
+            let secondLines = cues[1].text.components(separatedBy: "\n").filter { !$0.isEmpty }
+            if !firstLines.isEmpty && !secondLines.isEmpty {
+                let firstHan = firstLines.map(isChineseLine)
+                let secondHan = secondLines.map(isChineseLine)
+                let firstUniform = firstHan.allSatisfy { $0 == firstHan[0] }
+                let secondUniform = secondHan.allSatisfy { $0 == secondHan[0] }
+                if firstUniform && secondUniform && firstHan[0] != secondHan[0] {
+                    let firstIsChinese = firstHan[0]
+                    let otherText = firstIsChinese ? cues[1].text : cues[0].text
+                    if containsLetter(otherText) {
+                        let original: Int
+                        switch order {
+                        case .original: original = 0
+                        case .translation: original = 1
+                        case .automatic: original = firstIsChinese ? 1 : 0
+                        }
+                        let translation = 1 - original
+                        let chinese = firstIsChinese ? 0 : 1
+                        let chosen: [Int]
+                        switch mode {
+                        case .chinese: chosen = [chinese]
+                        case .original: chosen = [original]
+                        case .originalFirst: chosen = [original, translation]
+                        case .translationFirst: chosen = [translation, original]
+                        case .chineseFirst: chosen = [chinese, 1 - chinese]
+                        }
+                        let pairVisible = chosen.count == 2
+                        var result: [StyledCaptionLine] = []
+                        for idx in chosen {
+                            let isChineseBlock = (idx == chinese)
+                            let blockLines = idx == 0 ? firstLines : secondLines
+                            for line in blockLines {
+                                result.append(StyledCaptionLine(
+                                    text: line,
+                                    cue: cues[idx],
+                                    isSecondary: pairVisible && !isChineseBlock
+                                ))
+                            }
+                        }
+                        return result
+                    }
+                }
+            }
         }
+        var output: [StyledCaptionLine] = []
+        for cue in cues {
+            let lines = cue.displayed(mode, order: order).components(separatedBy: "\n").filter { !$0.isEmpty }
+            let chinese = lines.map(isChineseLine)
+            let pair = chinese.contains(true) && chinese.contains(false)
+            for (index, line) in lines.enumerated() {
+                output.append(StyledCaptionLine(text: line, cue: cue, isSecondary: pair && !chinese[index]))
+            }
+        }
+        return output
     }
 }
 
@@ -125,7 +255,8 @@ struct Timeline {
             index -= 1
             if cues[index].end + offset > 0 { return cues[index] }
         }
-        return cues.first(where: { $0.end + offset > 0 })
+        guard let first = cues.first(where: { $0.end + offset > 0 }), first.start <= t else { return nil }
+        return first
     }
 
     func nextCue(after time: Int, offset: Int) -> Cue? {

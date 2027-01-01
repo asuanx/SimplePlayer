@@ -151,4 +151,18 @@ import MediaPlayer
         lastPositionMs = nil
         lastUpdate = .distantPast
     }
+
+    deinit {
+        guard active else { return }
+        for entry in tokens {
+            entry.command.removeTarget(entry.token)
+            entry.command.isEnabled = entry.wasEnabled
+        }
+        if let priorIntervals {
+            let center = MPRemoteCommandCenter.shared()
+            center.skipForwardCommand.preferredIntervals = priorIntervals.forward
+            center.skipBackwardCommand.preferredIntervals = priorIntervals.backward
+        }
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+    }
 }

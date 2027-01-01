@@ -15,7 +15,7 @@ EDGES = [("bilingual", 0), ("blank", 15000), ("question", 29000), ("blank", 3118
 
 
 def feature(clock):
-    # Just the changing SS.mmm digits. Normalize out AVKit's control dimming.
+    # Just the changing SS.mmm digits. Normalize out transport control dimming.
     data = clock.astype(np.float32).ravel()
     data -= data.mean()
     return data / max(float(np.linalg.norm(data)), 1.0)
@@ -52,7 +52,7 @@ def view(frame):
     if abs((bottom - top) / width - 9 / 16) > 0.012 or bottom + 0.22 * width > height:
         return None
     # The two cue groups differ in line count. Count bright pixels only in
-    # the black region between the lower picture edge and AVKit's transport.
+    # the black region between the lower picture edge and the bottom transport.
     ink = frame[bottom + round(0.04 * width):bottom + round(0.21 * width),
                 round(0.1 * width):round(0.9 * width), 1] > 95
     if ink.mean() < 0.012:

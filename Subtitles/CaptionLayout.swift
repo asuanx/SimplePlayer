@@ -3,6 +3,13 @@ import Foundation
 /// Both renderers supply their actual visible picture in local coordinates.
 /// The default is below a wide picture when both lines fit in the letterbox.
 enum CaptionLayout {
+    static let manualElevationThreshold = 0.005
+
+    static func normalizedElevation(_ elevation: Double) -> Double {
+        let clamped = min(1, max(0, elevation))
+        return clamped < manualElevationThreshold ? 0 : clamped
+    }
+
     private static func edgeInset(in safe: CGRect) -> CGFloat {
         min(4, safe.height * 0.02)
     }
@@ -65,7 +72,8 @@ enum CaptionLayout {
             }
         }
         let travel = max(0, y - top)
-        let position = top + travel * (1 - CGFloat(min(1, max(0, elevation))))
+        let effectiveElevation = normalizedElevation(elevation)
+        let position = top + travel * (1 - CGFloat(effectiveElevation))
         return CGRect(x: safe.midX - width / 2, y: position, width: width, height: height)
     }
 }

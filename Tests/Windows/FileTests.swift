@@ -85,6 +85,34 @@ struct NSFileCoordinator {
             _ = try LocalFiles.video(ref: reopened.ref)
             throw Mismatch(line: #line)
         } catch Failure.corrupt {}
+        // Plain text starting with 'G' (0x47) must not be mistaken for MPEG-TS.
+        let fakeTS = scratch.appendingPathComponent("note.ts")
+        try Data("Greeting text file pretending to be a video stream".utf8).write(to: fakeTS)
+        do {
+            _ = try LocalFiles.video(fakeTS, copy: false)
+            throw Mismatch(line: #line)
+        } catch Failure.corrupt {}
+        // Valid repeating MPEG-TS (188-byte) and M2TS (192-byte) sync headers pass.
+        var validTS = Data(repeating: 0, count: 376)
+        validTS[0] = 0x47
+        validTS[188] = 0x47
+        try validTS.write(to: fakeTS)
+        let openedTS = try LocalFiles.video(fakeTS, copy: false)
+        try check(openedTS.fileSizeBytes == 376)
+        let validM2TS = scratch.appendingPathComponent("stream.m2ts")
+        var m2tsBytes = Data(repeating: 0, count: 384)
+        m2tsBytes[4] = 0x47
+        m2tsBytes[196] = 0x47
+        try m2tsBytes.write(to: validM2TS)
+        let openedM2TS = try LocalFiles.video(validM2TS, copy: false)
+        try check(openedM2TS.fileSizeBytes == 384)
+        // Copying, listing, and deleting local copies work cleanly with canonical directory checks.
+        let copied = try LocalFiles.video(fakeTS, copy: true)
+        try check(copied.ref.relative != nil)
+        let items = try LocalFiles.localCopyItems()
+        try check(items.contains(where: { $0.url.lastPathComponent == copied.ref.relative && $0.size == 376 }))
+        try LocalFiles.deleteCopy(copied.access.url)
+        try check(!manager.fileExists(atPath: copied.access.url.path))
         do {
             try LocalFiles.deleteCopy(movie)
             throw Mismatch(line: #line)

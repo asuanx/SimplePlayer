@@ -17,7 +17,14 @@ for key, path in [('font','Resources/NotoSansCJKsc-Regular.otf'),('vlc','Vendor/
 bundle = os.environ.get('BUNDLE_ID')
 spec = pathlib.Path('project.yml').read_text()
 if os.environ.get("SIM_TESTS") == "1":
-    spec = spec.replace("      - Resources", "      - Resources\n      - path: Vendor/Generated\n        type: folder\n        buildPhase: resources")
+    updated = spec.replace(
+        "      - Resources",
+        "      - Resources\n      - path: Vendor/Generated\n        type: folder\n        buildPhase: resources",
+        1,
+    )
+    if updated == spec or "path: Vendor/Generated" not in updated:
+        raise SystemExit("Failed to inject Vendor/Generated into project.yml")
+    spec = updated
 if bundle:
     if not re.fullmatch(r'[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+',bundle): raise SystemExit('invalid bundle')
     spec = spec.replace('local.simpleplayer.iphone',bundle)

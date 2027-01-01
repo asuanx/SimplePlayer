@@ -8,7 +8,7 @@ enum Pick: String, Identifiable {
         switch self {
         case .folder: return [.folder]
         case .allText, .allVideo: return [.item]
-        case .video, .copy: return [.movie, .video] + ["mkv","avi","webm","m4v","ts"].compactMap { UTType(filenameExtension: $0) }
+        case .video, .copy: return [.movie, .video] + ["mkv", "avi", "webm", "m4v", "ts", "flv", "m2ts", "wmv", "mpg", "mpeg", "3gp"].compactMap { UTType(filenameExtension: $0) }
         case .subtitle: return [.text] + PlaybackRules.subtitleTypes.compactMap { UTType(filenameExtension: $0) }
         }
     }
@@ -20,7 +20,7 @@ struct FilePicker: UIViewControllerRepresentable {
     @Environment(\.dismiss) private var dismiss
     init(_ kind: Pick, selected: @escaping (URL) -> Void) { self.kind = kind; self.selected = selected }
     final class Coordinator: NSObject, UIDocumentPickerDelegate {
-        let owner: FilePicker
+        var owner: FilePicker
         init(_ owner: FilePicker) { self.owner = owner }
         func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) { owner.dismiss() }
         func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
@@ -34,7 +34,9 @@ struct FilePicker: UIViewControllerRepresentable {
         controller.delegate = context.coordinator
         return controller
     }
-    func updateUIViewController(_ controller: UIDocumentPickerViewController, context: Context) {}
+    func updateUIViewController(_ controller: UIDocumentPickerViewController, context: Context) {
+        context.coordinator.owner = self
+    }
 }
 
 private struct Copies: View {
@@ -45,9 +47,16 @@ private struct Copies: View {
     @State private var failed = false
     @State private var pendingDelete: LocalCopy?
     @State private var deleteError: String?
+    @State private var query = ""
+    @State private var searchEnabled = false
 
     private var totalBytes: Int64 {
         (files ?? []).reduce(0) { $0 + $1.size }
+    }
+
+    private var visibleFiles: [LocalCopy] {
+        guard let files else { return [] }
+        return files.filter { PlaybackRules.matchesSearch(name: $0.name, query: query) }
     }
 
     var body: some View {
@@ -56,33 +65,11 @@ private struct Copies: View {
                 if let files {
                     if files.isEmpty {
                         ContentUnavailableView("没有本机副本", systemImage: "folder")
+                    } else if searchEnabled {
+                        copiesList(files)
+                            .searchable(text: $query, prompt: "搜索本机副本")
                     } else {
-                        List {
-                            Section {
-                                ForEach(files) { file in
-                                    Button { open(file.url) } label: {
-                                        HStack(spacing: 12) {
-                                            Text(file.name)
-                                                .lineLimit(2)
-                                                .truncationMode(.middle)
-                                                .multilineTextAlignment(.leading)
-                                            Spacer()
-                                            Text(ByteCountFormatter.string(fromByteCount: file.size, countStyle: .file))
-                                                .font(.subheadline.monospacedDigit())
-                                                .foregroundStyle(.secondary)
-                                        }
-                                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                                        .contentShape(Rectangle())
-                                    }
-                                    .buttonStyle(.plain)
-                                    .swipeActions {
-                                        Button("删除", role: .destructive) { pendingDelete = file }
-                                    }
-                                }
-                            } footer: {
-                                Text("共 \(files.count) 个视频，占用 \(ByteCountFormatter.string(fromByteCount: totalBytes, countStyle: .file))。左划可删除副本以释放空间。")
-                            }
-                        }
+                        copiesList(files)
                     }
                 } else if failed {
                     ContentUnavailableView("无法读取副本，请检查存储空间", systemImage: "exclamationmark.triangle")
@@ -102,8 +89,47 @@ private struct Copies: View {
                 Button("好", role: .cancel) { deleteError = nil }
             } message: { Text(deleteError ?? "") }
             .task {
-                do { files = try await readOffMain { try LocalFiles.localCopyItems() } }
-                catch { failed = true }
+                do {
+                    let loaded = try await readOffMain { try LocalFiles.localCopyItems() }
+                    searchEnabled = loaded.count >= 5
+                    files = loaded
+                } catch { failed = true }
+            }
+            .onChange(of: files?.isEmpty == true) { _, empty in
+                if empty && !query.isEmpty { query = "" }
+            }
+        }
+    }
+
+    @ViewBuilder private func copiesList(_ allFiles: [LocalCopy]) -> some View {
+        if visibleFiles.isEmpty && !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            ContentUnavailableView.search(text: query)
+        } else {
+            List {
+                Section {
+                    ForEach(visibleFiles) { file in
+                        Button { open(file.url) } label: {
+                            HStack(spacing: 12) {
+                                Text(file.name)
+                                    .lineLimit(2)
+                                    .truncationMode(.middle)
+                                    .multilineTextAlignment(.leading)
+                                Spacer()
+                                Text(ByteCountFormatter.string(fromByteCount: file.size, countStyle: .file))
+                                    .font(.subheadline.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            }
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .swipeActions {
+                            Button("删除", role: .destructive) { pendingDelete = file }
+                        }
+                    }
+                } footer: {
+                    Text("共 \(allFiles.count) 个视频，占用 \(ByteCountFormatter.string(fromByteCount: totalBytes, countStyle: .file))。左划可删除副本以释放空间。")
+                }
             }
         }
     }
@@ -131,11 +157,21 @@ struct Home: View {
     @State private var settings = false
     @State private var confirm = false
     @State private var copies = false
+    @State private var query = ""
     #if DEBUG && targetEnvironment(simulator)
     @State private var launchedFixture = false
     #endif
 
     private var entries: [Entry] { session.prefs.history ? session.library.entries : [] }
+    private var filteredEntries: [Entry] {
+        entries.filter { PlaybackRules.matchesSearch(name: $0.video.name, query: query) }
+    }
+    private var emptyDescription: LocalizedStringKey {
+        if !session.prefs.history {
+            return textSize.isAccessibilitySize ? "播放记录已关闭" : "播放记录已关闭。从「文件」打开，随时添加字幕。"
+        }
+        return textSize.isAccessibilitySize ? "可添加字幕" : "从「文件」打开，随时添加字幕。"
+    }
 
     var body: some View {
         NavigationStack {
@@ -150,7 +186,7 @@ struct Home: View {
                                 .foregroundStyle(.tint)
                         }
                     } description: {
-                        Text(textSize.isAccessibilitySize ? "可添加字幕" : "从「文件」打开，随时添加字幕。")
+                        Text(emptyDescription)
                             .lineLimit(nil)
                             .fixedSize(horizontal: false, vertical: true)
                     } actions: {
@@ -165,10 +201,17 @@ struct Home: View {
                         #endif
                     }
                 } else {
-                    List {
-                        rows("继续播放", entries.filter(\.continuing))
-                        rows("最近播放", entries.filter { !$0.continuing })
+                    Group {
+                        if filteredEntries.isEmpty && !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            ContentUnavailableView.search(text: query)
+                        } else {
+                            List {
+                                rows("继续播放", filteredEntries.filter(\.continuing))
+                                rows("最近播放", filteredEntries.filter { !$0.continuing })
+                            }
+                        }
                     }
+                    .searchable(text: $query, prompt: "搜索历史记录")
                 }
             }
             .navigationTitle("播放器")
@@ -217,6 +260,9 @@ struct Home: View {
             .onAppear {
                 if !showing { ScreenOrientation.lockPortrait() }
             }
+            .onChange(of: entries.isEmpty) { _, empty in
+                if empty && !query.isEmpty { query = "" }
+            }
             .alert("记录保存失败", isPresented: Binding(get: { session.library.failed }, set: { session.library.failed = $0 })) {
                 Button("了解", role: .cancel) { session.library.failed = false }
             } message: { Text("请检查存储空间，重新打开播放器后重试。") }
@@ -244,7 +290,7 @@ struct Home: View {
                                         if entry.subtitle != nil && !entry.disabled {
                                             Image(systemName: "captions.bubble")
                                                 .font(.caption)
-                                                .accessibilityHidden(true)
+                                                .accessibilityLabel("已关联字幕")
                                         }
                                         Spacer()
                                         Text(entry.updated, style: .relative)
@@ -255,7 +301,7 @@ struct Home: View {
                                             if entry.subtitle != nil && !entry.disabled {
                                                 Image(systemName: "captions.bubble")
                                                     .font(.caption)
-                                                    .accessibilityHidden(true)
+                                                    .accessibilityLabel("已关联字幕")
                                             }
                                         }
                                         Text(entry.updated, style: .relative)
@@ -291,7 +337,18 @@ struct Home: View {
                             Label("移除", systemImage: "trash")
                         }
                     }
-                    .swipeActions { Button("移除", role: .destructive) { session.library.remove(entry.id) } }
+                    .swipeActions(edge: .leading, allowsFullSwipe: true) {
+                        Button {
+                            session.library.setFinished(entry.id, finished: !entry.finished)
+                        } label: {
+                            Label(entry.finished ? "标为未看完" : "标为已看完",
+                                  systemImage: entry.finished ? "arrow.uturn.backward.circle" : "checkmark.circle")
+                        }
+                        .tint(entry.finished ? .orange : .green)
+                    }
+                    .swipeActions(edge: .trailing) {
+                        Button("移除", role: .destructive) { session.library.remove(entry.id) }
+                    }
                 }
             }
         }

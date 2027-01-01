@@ -41,9 +41,19 @@ enum Charset: String, CaseIterable, Codable {
                 return String(decoding: units, as: UTF16.self)
             }
             #else
-            let cf: CFStringEncoding = self == .gb ? 0x0632 : 0x0A03 // kCFStringEncodingGB_18030_2000 / Big5
-            let ns = CFStringConvertEncodingToNSStringEncoding(cf)
-            value = String(data: data, encoding: String.Encoding(rawValue: ns))
+            let candidates: [CFStringEncoding] = self == .gb
+                ? [0x0632] // kCFStringEncodingGB_18030_2000
+                : [0x0A03, 0x0A06, 0x0423] // Big5, Big5_HKSCS_1999, DOSChineseTrad (CP950)
+            var decoded: String?
+            for cf in candidates where CFStringIsEncodingAvailable(cf) {
+                let ns = CFStringConvertEncodingToNSStringEncoding(cf)
+                if let text = String(data: data, encoding: String.Encoding(rawValue: ns)),
+                   !text.contains("\u{FFFD}"), !text.contains("\0") {
+                    decoded = text
+                    break
+                }
+            }
+            value = decoded
             #endif
         }
         guard let text = value, !text.contains("\u{FFFD}"), !text.contains("\0") else { return nil }

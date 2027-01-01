@@ -3,7 +3,13 @@ import LocalAuthentication
 import AVFoundation
 
 @MainActor @Observable final class Privacy {
-    var locked = false
+    private(set) static var isCurrentlyLocked = false
+    var locked = false {
+        didSet {
+            Self.isCurrentlyLocked = locked
+            if locked != oldValue { ScreenOrientation.refreshSupportedOrientations() }
+        }
+    }
     var working = false
     var warning: String?
     private var curtain: UIWindow?
@@ -12,7 +18,19 @@ import AVFoundation
     private var hidden = false
     var isBackgrounded: Bool { hidden }
 
-    init(enabled: Bool) { locked = enabled }
+    init(enabled: Bool) {
+        locked = enabled
+        Self.isCurrentlyLocked = enabled
+    }
+
+    private var applicationScene: UIWindowScene? {
+        let scenes = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .filter { $0.session.role == .windowApplication }
+        return scenes.first(where: { $0.activationState == .foregroundActive })
+            ?? scenes.first(where: { $0.activationState == .foregroundInactive })
+            ?? scenes.first
+    }
 
     func background(_ enabled: Bool) {
         hidden = true
@@ -31,7 +49,7 @@ import AVFoundation
             curtain.isHidden = false
             return
         }
-        guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else { return }
+        guard let scene = applicationScene else { return }
         previousKeyWindow = scene.windows.first(where: { !$0.isHidden && $0.isKeyWindow && $0.windowLevel == .normal })
         let window = UIWindow(windowScene: scene)
         window.rootViewController = cover
@@ -44,7 +62,9 @@ import AVFoundation
         hidden = false
         if !locked { reveal(); return }
         if let curtain {
-            curtain.rootViewController = UIHostingController(rootView: UnlockView(privacy: self))
+            if !(curtain.rootViewController is UIHostingController<UnlockView>) {
+                curtain.rootViewController = UIHostingController(rootView: UnlockView(privacy: self))
+            }
             curtain.makeKeyAndVisible()
         }
     }
@@ -104,12 +124,16 @@ struct UnlockView: View {
 
 @MainActor final class AppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
-        ScreenOrientation.allowed
+        if Privacy.isCurrentlyLocked {
+            return ScreenOrientation.allowed == .portrait ? .portrait : .allButUpsideDown
+        }
+        return ScreenOrientation.allowed
     }
 }
 
 @MainActor enum ScreenOrientation {
     private(set) static var allowed: UIInterfaceOrientationMask = .portrait
+    private static var savedAllowedBeforeScreenLock: UIInterfaceOrientationMask?
     private static var pendingTask: Task<Void, Never>?
     private static var deviceObserver: NSObjectProtocol?
     private static var generatingNotifications = false
@@ -137,12 +161,16 @@ struct UnlockView: View {
     }
 
     private static var activeScene: UIWindowScene? {
-        UIApplication.shared.connectedScenes
+        let scenes = UIApplication.shared.connectedScenes
             .compactMap { $0 as? UIWindowScene }
-            .first(where: { $0.activationState == .foregroundActive })
-            ?? UIApplication.shared.connectedScenes
-            .compactMap { $0 as? UIWindowScene }
-            .first
+            .filter { $0.session.role == .windowApplication }
+        return scenes.first(where: { $0.activationState == .foregroundActive })
+            ?? scenes.first(where: { $0.activationState == .foregroundInactive })
+            ?? scenes.first
+    }
+
+    static func refreshSupportedOrientations() {
+        if let scene = activeScene { notifySupportedOrientations(in: scene) }
     }
 
     private static func notifySupportedOrientations(in scene: UIWindowScene) {
@@ -169,9 +197,37 @@ struct UnlockView: View {
         scene.requestGeometryUpdate(.iOS(interfaceOrientations: target)) { _ in }
     }
 
+    static func lockCurrentOrientation() {
+        guard savedAllowedBeforeScreenLock == nil else { return }
+        cancelPending()
+        savedAllowedBeforeScreenLock = allowed
+        guard let scene = activeScene else { return }
+        let current: UIInterfaceOrientation
+        if #available(iOS 26.0, *) {
+            current = scene.effectiveGeometry.interfaceOrientation
+        } else {
+            current = scene.interfaceOrientation
+        }
+        switch current {
+        case .landscapeLeft: allowed = .landscapeLeft
+        case .landscapeRight: allowed = .landscapeRight
+        case .portraitUpsideDown: allowed = .portraitUpsideDown
+        default: allowed = .portrait
+        }
+        notifySupportedOrientations(in: scene)
+    }
+
+    static func unlockOrientation() {
+        guard let saved = savedAllowedBeforeScreenLock else { return }
+        savedAllowedBeforeScreenLock = nil
+        allowed = saved
+        if let scene = activeScene { notifySupportedOrientations(in: scene) }
+    }
+
     /// Keep Home and Settings firmly in portrait on iPhone so exiting playback
     /// never leaves the library stuck sideways or snaps back to landscape.
     static func lockPortrait() {
+        savedAllowedBeforeScreenLock = nil
         cancelPending()
         endOrientationNotifications()
         allowed = .portrait
@@ -186,6 +242,7 @@ struct UnlockView: View {
 
     /// Enable portrait and both landscape orientations while the player is open.
     static func allowPlayerOrientations() {
+        savedAllowedBeforeScreenLock = nil
         cancelPending()
         beginOrientationNotifications()
         guard allowed != .landscape else { return }
@@ -196,6 +253,7 @@ struct UnlockView: View {
     /// Release any forced landscape lock when switching to another video or
     /// encountering a playback failure inside Player.
     static func resetForNewVideo() {
+        savedAllowedBeforeScreenLock = nil
         if allowed == .landscape {
             exitLandscapeToPortrait()
         } else {
@@ -204,6 +262,7 @@ struct UnlockView: View {
     }
 
     static func enterLandscape() {
+        savedAllowedBeforeScreenLock = nil
         cancelPending()
         beginOrientationNotifications()
         allowed = .landscape
@@ -218,6 +277,7 @@ struct UnlockView: View {
     /// landscape if the user is still holding the phone horizontally, but allow
     /// recovery once turned upright or flipped to the opposite landscape side.
     static func exitLandscapeToPortrait() {
+        savedAllowedBeforeScreenLock = nil
         cancelPending()
         beginOrientationNotifications()
         allowed = .portrait

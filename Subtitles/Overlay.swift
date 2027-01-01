@@ -1,6 +1,6 @@
 import SwiftUI
 import CoreText
-import AVKit
+import UIKit
 
 extension UIColor {
     convenience init(rgb: [Double]) {
@@ -27,11 +27,24 @@ final class CaptionOverlay: UIView {
     private let label = UILabel()
     private let border = OutlineLabel()
     private let backdrop = UIView()
+    private let probe = UILabel()
     private var values: [Cue] = []
     private var fittingArea: CGSize?
     private var renderedSize: CGFloat = 0
     private var preferredSize: CGFloat {
         min(68, UIFontMetrics.default.scaledValue(for: CGFloat(style.size), compatibleWith: traitCollection))
+    }
+    private var strokePadding: CGFloat {
+        style.stroke > 0.01 ? ceil(CGFloat(style.stroke)) : 0
+    }
+    private var horizontalPadding: CGFloat {
+        max(10, 8 + strokePadding)
+    }
+    private var verticalPadding: CGFloat {
+        max(3, 2 + strokePadding)
+    }
+    private var backdropExtraHeight: CGFloat {
+        verticalPadding * 2 + 4
     }
     private var style = CaptionStyle()
     private var order = LineOrder.automatic
@@ -66,6 +79,7 @@ final class CaptionOverlay: UIView {
             line.backgroundColor = .clear
             addSubview(line)
         }
+        probe.numberOfLines = 0
         label.accessibilityIdentifier = "caption"
         label.isAccessibilityElement = true
         border.isAccessibilityElement = false
@@ -103,14 +117,16 @@ final class CaptionOverlay: UIView {
             attrs[.font] = UIFont(descriptor: descriptor, size: size)
         }
         let line = NSMutableAttributedString(string: text, attributes: attrs)
-        let ns = text as NSString
-        let system = UIFont(name: systemName, size: size)
-        for match in Self.han?.matches(in: text, range: NSRange(location: 0, length: ns.length)) ?? [] {
-            let part = ns.substring(with: match.range)
-            if let system, Self.covers(system, part) {
-                line.addAttribute(.font, value: system, range: match.range)
-            } else if let fallbackFont, Self.covers(fallbackFont, part) {
-                line.addAttribute(.font, value: fallbackFont, range: match.range)
+        if text.unicodeScalars.contains(where: Cue.isHanScalar) {
+            let ns = text as NSString
+            let system = UIFont(name: systemName, size: size)
+            for match in Self.han?.matches(in: text, range: NSRange(location: 0, length: ns.length)) ?? [] {
+                let part = ns.substring(with: match.range)
+                if let system, Self.covers(system, part) {
+                    line.addAttribute(.font, value: system, range: match.range)
+                } else if let fallbackFont, Self.covers(fallbackFont, part) {
+                    line.addAttribute(.font, value: fallbackFont, range: match.range)
+                }
             }
         }
         return line
@@ -128,19 +144,14 @@ final class CaptionOverlay: UIView {
         paragraph.alignment = .center
         paragraph.paragraphSpacing = CGFloat(style.spacing)
         paragraph.lineBreakMode = .byWordWrapping
-        for cue in values {
-            let lines = cue.displayed(style.mode, order: order).components(separatedBy: "\n")
-            let chinese = lines.map(Cue.isChineseLine)
-            let pair = chinese.contains(true) && chinese.contains(false)
-            for (i, text) in lines.enumerated() where !text.isEmpty {
-                let pointSize = pair && !chinese[i] ? max(12, size * 0.84) : size
-                let line = typeset(text, cue: cue, size: pointSize, paragraph: paragraph)
-                if output.length > 0 {
-                    let last = output.attributes(at: output.length - 1, effectiveRange: nil)
-                    output.append(NSAttributedString(string: "\n", attributes: last))
-                }
-                output.append(line)
+        for item in Cue.renderLines(for: values, mode: style.mode, order: order) {
+            let pointSize = item.isSecondary ? max(12, size * 0.84) : size
+            let line = typeset(item.text, cue: item.cue, size: pointSize, paragraph: paragraph)
+            if output.length > 0 {
+                let last = output.attributes(at: output.length - 1, effectiveRange: nil)
+                output.append(NSAttributedString(string: "\n", attributes: last))
             }
+            output.append(line)
         }
         return output
     }
@@ -160,6 +171,7 @@ final class CaptionOverlay: UIView {
         border.attributedText = stroke
         label.attributedText = output
         label.accessibilityLabel = output.string
+        if output.length == 0 { probe.attributedText = nil }
         border.isHidden = output.length == 0 || style.stroke <= 0.01
         label.isHidden = output.length == 0
         backdrop.isHidden = output.length == 0
@@ -168,9 +180,10 @@ final class CaptionOverlay: UIView {
     }
 
     func previewHeight(for width: CGFloat) -> CGFloat {
-        let textWidth = max(1, width - 44)
+        let padX = horizontalPadding
+        let textWidth = max(1, width - padX * 2 - 24)
         let needed = label.sizeThatFits(CGSize(width: textWidth, height: .greatestFiniteMagnitude))
-        return ceil(needed.height) + 28
+        return ceil(needed.height) + max(28, backdropExtraHeight + 18)
     }
 
     override func safeAreaInsetsDidChange() {
@@ -198,31 +211,35 @@ final class CaptionOverlay: UIView {
             }
         }
         let safe = bounds.inset(by: insets).insetBy(dx: 12, dy: 0)
-        let maxWidth = max(1, safe.width - 20)
+        let padX = horizontalPadding
+        let padY = verticalPadding
+        let extraHeight = backdropExtraHeight
+        let maxWidth = max(1, safe.width - padX * 2)
         let image = picture?(self) ?? bounds
         let constraint = CGSize(width: maxWidth, height: .greatestFiniteMagnitude)
-        let space = preview || style.elevation > 0 ? 0 :
+        let effectiveElevation = CaptionLayout.normalizedElevation(style.elevation)
+        let space = preview || effectiveElevation > 0 ? 0 :
             CaptionLayout.spaceBelow(picture: image, safe: safe, controls: activeControls)
         let area = CGSize(width: maxWidth, height: space)
         if fittingArea != area {
             fittingArea = area
             let size = CaptionLayout.fittedSize(preferred: preferredSize, base: CGFloat(style.size),
                                                 available: space) { pointSize in
-                if pointSize == renderedSize { return ceil(label.sizeThatFits(constraint).height) + 10 }
-                let probe = UILabel()
-                probe.numberOfLines = 0
+                if pointSize == renderedSize { return ceil(label.sizeThatFits(constraint).height) + extraHeight }
                 probe.attributedText = text(at: pointSize)
-                return ceil(probe.sizeThatFits(constraint).height) + 10
+                return ceil(probe.sizeThatFits(constraint).height) + extraHeight
             }
             if size != renderedSize { drawCaption(at: size) }
         }
         let needed = label.sizeThatFits(constraint)
-        let rect = CaptionLayout.frame(content: CGSize(width: min(maxWidth, ceil(needed.width) + 2) + 20,
-                                                       height: ceil(needed.height) + 10),
+        let rect = CaptionLayout.frame(content: CGSize(width: min(maxWidth, ceil(needed.width) + 2) + padX * 2,
+                                                       height: ceil(needed.height) + extraHeight),
                                        safe: safe, picture: image,
-                                       controls: activeControls, elevation: style.elevation, preview: preview)
+                                       controls: activeControls, elevation: effectiveElevation, preview: preview)
         backdrop.frame = rect.integral
-        label.frame = rect.insetBy(dx: 10, dy: 3).integral
+        let insetX = min(padX, rect.width / 2)
+        let insetY = min(padY, rect.height / 2)
+        label.frame = rect.insetBy(dx: insetX, dy: insetY).integral
         border.frame = label.frame
     }
 }
@@ -244,280 +261,5 @@ struct CaptionPreview: UIViewRepresentable {
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: CaptionOverlay, context: Context) -> CGSize? {
         guard let width = proposal.width, width.isFinite else { return nil }
         return CGSize(width: width, height: uiView.previewHeight(for: width))
-    }
-}
-
-fileprivate final class SpeedBoostPill: UIVisualEffectView {
-    private let icon = UIImageView()
-    private let label = UILabel()
-    private var wasActive = false
-
-    init() {
-        super.init(effect: UIBlurEffect(style: .systemMaterialDark))
-        isUserInteractionEnabled = false
-        isAccessibilityElement = false
-        clipsToBounds = true
-        layer.cornerCurve = .continuous
-        isHidden = true
-
-        let symbolConfig = UIImage.SymbolConfiguration(textStyle: .subheadline, scale: .small)
-        icon.image = UIImage(systemName: "forward.fill", withConfiguration: symbolConfig)
-        icon.tintColor = .white
-        icon.isAccessibilityElement = false
-        icon.setContentHuggingPriority(.required, for: .horizontal)
-
-        let baseFont = UIFont.monospacedDigitSystemFont(ofSize: 15, weight: .semibold)
-        label.font = UIFontMetrics(forTextStyle: .subheadline).scaledFont(for: baseFont, maximumPointSize: 22)
-        label.adjustsFontForContentSizeCategory = true
-        label.textColor = .white
-        label.textAlignment = .center
-        label.isAccessibilityElement = true
-        label.accessibilityTraits = .staticText
-        label.accessibilityIdentifier = "speedBoostBadge"
-
-        let stack = UIStackView(arrangedSubviews: [icon, label])
-        stack.axis = .horizontal
-        stack.alignment = .center
-        stack.spacing = 6
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        contentView.addSubview(stack)
-        NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 16),
-            stack.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -16),
-            stack.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 8),
-            stack.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -8)
-        ])
-    }
-
-    required init?(coder: NSCoder) { nil }
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        layer.cornerRadius = bounds.height / 2
-    }
-
-    func update(active: Bool, rate: Double) {
-        if active {
-            let text = String(localized: "\(speedLabel(rate)) 倍速播放中")
-            label.text = text
-            label.accessibilityLabel = text
-            if !wasActive && UIAccessibility.isVoiceOverRunning {
-                UIAccessibility.post(notification: .announcement, argument: text)
-            }
-        }
-        wasActive = active
-        isHidden = !active
-    }
-}
-
-struct NativeSurface: UIViewControllerRepresentable {
-    let engine: NativeEngine
-    let session: Session
-
-    @MainActor final class Coordinator: NSObject, @MainActor AVPlayerViewControllerDelegate, UIGestureRecognizerDelegate {
-        let overlay = CaptionOverlay(frame: .zero)
-        fileprivate let speedBadge = SpeedBoostPill()
-        weak var session: Session?
-        weak var engine: NativeEngine?
-        weak var controller: AVPlayerViewController?
-        var boundsObservation: NSKeyValueObservation?
-        var longPress: UILongPressGestureRecognizer?
-        var appliedFill: Bool?
-        var boostedByGesture = false
-        private var autoLandscape = false
-
-        func installLongPress(on controller: AVPlayerViewController) {
-            self.controller = controller
-            let recognizer = UILongPressGestureRecognizer(target: self, action: #selector(handleLongPress(_:)))
-            recognizer.minimumPressDuration = 0.45
-            recognizer.allowableMovement = 14
-            recognizer.cancelsTouchesInView = false
-            recognizer.delaysTouchesBegan = false
-            recognizer.delaysTouchesEnded = false
-            recognizer.delegate = self
-            controller.view.addGestureRecognizer(recognizer)
-            longPress = recognizer
-        }
-
-        private func isInSafeGestureZone(_ point: CGPoint, in view: UIView) -> Bool {
-            let bounds = view.bounds
-            guard bounds.width > 120, bounds.height > 160 else { return false }
-            let insets = view.safeAreaInsets
-            let sideMargin = max(36, max(insets.left, insets.right) + 12)
-            let topMargin = insets.top + 68
-            let bottomMargin = insets.bottom + 92
-            guard point.x > sideMargin, point.x < bounds.width - sideMargin else { return false }
-            guard point.y > topMargin, point.y < bounds.height - bottomMargin else { return false }
-            return true
-        }
-
-        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-            guard let session, session.prefs.gestures, session.playing,
-                  let root = controller?.view, !UIAccessibility.isVoiceOverRunning else { return false }
-            guard isInSafeGestureZone(touch.location(in: root), in: root) else { return false }
-            var current: UIView? = touch.view
-            while let view = current, view !== root {
-                if view is UIControl { return false }
-                current = view.superview
-            }
-            return true
-        }
-
-        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-            guard let view = gestureRecognizer.view, let session,
-                  session.prefs.gestures, session.playing,
-                  gestureRecognizer.numberOfTouches == 1 else { return false }
-            return isInSafeGestureZone(gestureRecognizer.location(in: view), in: view)
-        }
-
-        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
-                               shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
-            true
-        }
-
-        @objc private func handleLongPress(_ gesture: UILongPressGestureRecognizer) {
-            guard let session, let engine, session.engine === engine else { return }
-            switch gesture.state {
-            case .began:
-                guard session.playing else { return }
-                session.beginSpeedBoost()
-                if session.isSpeedBoosted {
-                    boostedByGesture = true
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                    speedBadge.update(active: true, rate: session.boostedRate)
-                }
-            case .ended, .cancelled, .failed:
-                guard boostedByGesture else { return }
-                boostedByGesture = false
-                session.endSpeedBoost()
-                speedBadge.update(active: false, rate: session.boostedRate)
-            default:
-                break
-            }
-        }
-
-        func playerViewController(_ playerViewController: AVPlayerViewController,
-                                  willBeginFullScreenPresentationWithAnimationCoordinator coordinator: UIViewControllerTransitionCoordinator) {
-            overlay.controls = 70
-            let shouldRotate = session?.isLandscapeVideo == true && !ScreenOrientation.isLandscape
-            if shouldRotate {
-                autoLandscape = true
-                ScreenOrientation.enterLandscape()
-            }
-            coordinator.animate(alongsideTransition: nil) { [weak self] context in
-                guard let self else { return }
-                if context.isCancelled {
-                    self.overlay.controls = 66
-                    if self.autoLandscape {
-                        self.autoLandscape = false
-                        ScreenOrientation.exitLandscapeToPortrait()
-                    }
-                } else if self.autoLandscape && !ScreenOrientation.isLandscape {
-                    ScreenOrientation.enterLandscape()
-                }
-            }
-        }
-
-        func playerViewController(_ playerViewController: AVPlayerViewController,
-                                  willEndFullScreenPresentationWithAnimationCoordinator coordinator: UIViewControllerTransitionCoordinator) {
-            let restore = autoLandscape
-            coordinator.animate(alongsideTransition: nil) { [weak self] context in
-                guard let self else { return }
-                if !context.isCancelled {
-                    self.overlay.controls = 66
-                    if restore {
-                        self.autoLandscape = false
-                        ScreenOrientation.exitLandscapeToPortrait()
-                    }
-                }
-            }
-        }
-    }
-
-    func makeCoordinator() -> Coordinator { Coordinator() }
-
-    func makeUIViewController(context: Context) -> AVPlayerViewController {
-        let controller = AVPlayerViewController()
-        context.coordinator.session = session
-        context.coordinator.engine = engine
-        context.coordinator.overlay.controlsIncludeBottomSafeArea = true
-        controller.overrideUserInterfaceStyle = .dark
-        controller.delegate = context.coordinator
-        controller.player = engine.player
-        controller.showsPlaybackControls = true
-        controller.updatesNowPlayingInfoCenter = false
-        controller.speeds = speeds.map { AVPlaybackSpeed(rate: Float($0), localizedName: speedLabel($0)) }
-        controller.allowsPictureInPicturePlayback = false
-        controller.loadViewIfNeeded()
-        context.coordinator.installLongPress(on: controller)
-        if let container = controller.contentOverlayView {
-            let overlay = context.coordinator.overlay
-            overlay.frame = container.bounds
-            overlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-            overlay.picture = { [weak controller] view in
-                guard let controller, !controller.videoBounds.isEmpty else { return view.bounds }
-                return view.convert(controller.videoBounds, from: controller.view)
-            }
-            container.addSubview(overlay)
-
-            let badge = context.coordinator.speedBadge
-            badge.translatesAutoresizingMaskIntoConstraints = false
-            container.addSubview(badge)
-            NSLayoutConstraint.activate([
-                badge.centerXAnchor.constraint(equalTo: container.safeAreaLayoutGuide.centerXAnchor),
-                badge.topAnchor.constraint(equalTo: container.safeAreaLayoutGuide.topAnchor, constant: 16)
-            ])
-
-            let coordinator = context.coordinator
-            coordinator.boundsObservation = controller.observe(\.videoBounds, options: [.new]) {
-                [weak coordinator, weak controller, weak session, weak engine] _, _ in
-                DispatchQueue.main.async {
-                    guard let coordinator, let controller, let session, let engine,
-                          session.engine === engine else { return }
-                    coordinator.overlay.setNeedsLayout()
-                    // Mirror a system pinch/zoom only when no newer menu
-                    // request is waiting to be applied by SwiftUI.
-                    let actual = controller.videoGravity == .resizeAspectFill
-                    if coordinator.appliedFill == session.fill && actual != session.fill {
-                        coordinator.appliedFill = actual
-                        session.fill = actual
-                    }
-                }
-            }
-        }
-        return controller
-    }
-
-    func updateUIViewController(_ controller: AVPlayerViewController, context: Context) {
-        context.coordinator.session = session
-        context.coordinator.engine = engine
-        if context.coordinator.appliedFill != session.fill {
-            context.coordinator.appliedFill = session.fill
-            controller.videoGravity = session.fill ? .resizeAspectFill : .resizeAspect
-        }
-        context.coordinator.overlay.update(session.active, session.prefs.style, session.entry?.order ?? .automatic)
-        if !session.isSpeedBoosted {
-            context.coordinator.boostedByGesture = false
-        }
-        context.coordinator.speedBadge.update(active: session.isSpeedBoosted, rate: session.boostedRate)
-    }
-
-    static func dismantleUIViewController(_ controller: AVPlayerViewController, coordinator: Coordinator) {
-        if coordinator.boostedByGesture,
-           let session = coordinator.session,
-           let engine = coordinator.engine,
-           session.engine === engine {
-            coordinator.boostedByGesture = false
-            session.endSpeedBoost()
-        }
-        if let longPress = coordinator.longPress {
-            controller.view.removeGestureRecognizer(longPress)
-            coordinator.longPress = nil
-        }
-        coordinator.boundsObservation?.invalidate()
-        coordinator.speedBadge.removeFromSuperview()
-        coordinator.overlay.removeFromSuperview()
-        controller.delegate = nil
-        controller.player = nil
     }
 }

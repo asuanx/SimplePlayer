@@ -1,6 +1,14 @@
 import Foundation
 #if !os(Windows)
 @testable import SimplePlayer
+#else
+struct FileRef: Codable {
+    var bookmark: Data?
+    var relative: String?
+    var child: String?
+    var name: String
+    var key: String
+}
 #endif
 
 struct Regression {
@@ -332,28 +340,29 @@ struct Regression {
         try check(PlaybackRules.cueRepeatRange(cues: group, offset: 1400, duration: 1500) == nil)
         try check(PlaybackRules.cueRepeatRange(cues: group, offset: -1001, duration: 2000) == nil)
         try check(PlaybackRules.cueRepeatRange(cues: group, offset: -1000, duration: 2000) == 0...300)
-        let repeatWindow = 400...1500
+        let repeatWindow = 1000...2100
         func repeats(_ time: Int, playing: Bool = true, seeking: Bool = false, ended: Bool = false) -> Bool {
             PlaybackRules.shouldTriggerCueRepeat(range: repeatWindow, position: time, playing: playing,
                                                   seeking: seeking, ended: ended)
         }
-        try check(!repeats(1499))
-        try check(repeats(1500))
-        try check(!repeats(1501, playing: false))
-        try check(!repeats(1510, seeking: true))
-        try check(!repeats(1500, seeking: true, ended: true))
+        try check(!repeats(2099))
+        try check(repeats(2100))
+        try check(!repeats(2101, playing: false))
+        try check(!repeats(2110, seeking: true))
+        try check(!repeats(2100, seeking: true, ended: true))
+        try check(PlaybackRules.canArmCueRepeat(range: repeatWindow, actualPosition: 1000, seekSucceeded: true))
         try check(PlaybackRules.canArmCueRepeat(range: repeatWindow, actualPosition: 400, seekSucceeded: true))
-        try check(!PlaybackRules.canArmCueRepeat(range: repeatWindow, actualPosition: 1500, seekSucceeded: true))
-        try check(!PlaybackRules.canArmCueRepeat(range: repeatWindow, actualPosition: 400, seekSucceeded: false))
-        try check(!PlaybackRules.canArmCueRepeat(range: repeatWindow, actualPosition: 0, seekSucceeded: true))
-        try check(PlaybackRules.isOutsideCueRepeatWindow(range: repeatWindow, position: 99))
-        try check(!PlaybackRules.isOutsideCueRepeatWindow(range: repeatWindow, position: 100))
-        try check(!PlaybackRules.isOutsideCueRepeatWindow(range: repeatWindow, position: 2100))
-        try check(PlaybackRules.isOutsideCueRepeatWindow(range: repeatWindow, position: 2101))
-        try check(!PlaybackRules.isOutsideCueRepeatWindow(range: repeatWindow, position: 2700, rate: 2.0))
-        try check(PlaybackRules.isOutsideCueRepeatWindow(range: repeatWindow, position: 2701, rate: 2.0))
-        try check(!PlaybackRules.isOutsideCueRepeatWindow(range: repeatWindow, position: 3300, rate: 3.0))
-        try check(PlaybackRules.isOutsideCueRepeatWindow(range: repeatWindow, position: 3301, rate: 3.0))
+        try check(!PlaybackRules.canArmCueRepeat(range: repeatWindow, actualPosition: 399, seekSucceeded: true))
+        try check(!PlaybackRules.canArmCueRepeat(range: repeatWindow, actualPosition: 2100, seekSucceeded: true))
+        try check(!PlaybackRules.canArmCueRepeat(range: repeatWindow, actualPosition: 1000, seekSucceeded: false))
+        try check(PlaybackRules.isOutsideCueRepeatWindow(range: repeatWindow, position: 399))
+        try check(!PlaybackRules.isOutsideCueRepeatWindow(range: repeatWindow, position: 400))
+        try check(!PlaybackRules.isOutsideCueRepeatWindow(range: repeatWindow, position: 2700))
+        try check(PlaybackRules.isOutsideCueRepeatWindow(range: repeatWindow, position: 2701))
+        try check(!PlaybackRules.isOutsideCueRepeatWindow(range: repeatWindow, position: 3300, rate: 2.0))
+        try check(PlaybackRules.isOutsideCueRepeatWindow(range: repeatWindow, position: 3301, rate: 2.0))
+        try check(!PlaybackRules.isOutsideCueRepeatWindow(range: repeatWindow, position: 3900, rate: 3.0))
+        try check(PlaybackRules.isOutsideCueRepeatWindow(range: repeatWindow, position: 3901, rate: 3.0))
         try check(!PlaybackRules.shouldSyncCompatibleRate(running: false, desired: 1, applied: 3, actual: 3))
         try check(PlaybackRules.shouldSyncCompatibleRate(running: true, desired: 1, applied: 3, actual: 3))
         try check(PlaybackRules.shouldSyncCompatibleRate(running: true, desired: 1, applied: 1, actual: 3))
@@ -446,6 +455,275 @@ struct Regression {
         try check(tap.touchDown(x: 60, y: 300, at: 8400) == .none)
         try check(tap.touchUp(x: 60, y: 300, width: 390, at: 8440, enhanced: true, controlsVisible: false, isJumpActive: true, jumpDirection: 10) == .armSingleTapTimer(delayMs: 150))
         tap.cancel()
+
+        // Subtitle edge cases: previousCue before first cue, Unicode ranges, manual 3+ lines,
+        // dual-event bilingual rendering, parser literal arrows / VTT IDs / entities / ASS Bold >= 600.
+        let delayed = Timeline([
+            Cue(start: 22500, end: 25000, text: "First delayed"),
+            Cue(start: 29000, end: 31000, text: "Second delayed")
+        ])
+        try check(delayed.previousCue(before: 0, offset: 0) == nil)
+        try check(delayed.previousCue(before: 22499, offset: 0) == nil)
+        try check(delayed.previousCue(before: 22500, offset: 0)?.start == 22500)
+        try check(delayed.previousCue(before: 24000, offset: 0)?.start == 22500)
+        let negativeShifted = Timeline([
+            Cue(start: 0, end: 1000, text: "Hidden"),
+            Cue(start: 5000, end: 7000, text: "Visible")
+        ])
+        try check(negativeShifted.previousCue(before: 1000, offset: -2000) == nil)
+        try check(negativeShifted.previousCue(before: 2999, offset: -2000) == nil)
+        try check(negativeShifted.previousCue(before: 3000, offset: -2000)?.text == "Visible")
+        try check(Cue.isChineseLine("\u{20000}"))
+        try check(Cue.isChineseLine("二〇二七"))
+        try check(!Cue.isChineseLine("ｱｲｳ漢字"))
+        try check(!Cue.isChineseLine("ㄱㄴ漢字"))
+        try check(!Cue.isChineseLine("\u{1100}漢字"))
+        try check(!Cue.isChineseLine("2025"))
+        // 3+ line bilingual blocks with manual LineOrder and non-letter block guard.
+        try check(multiLine.displayed(.chinese, order: .original) == "你忘了今天是什么日子吗？")
+        try check(multiLine.displayed(.original, order: .original) == "Do you remember\nwhat day it is?")
+        try check(multiLine.displayed(.translationFirst, order: .original) == "你忘了今天是什么日子吗？\nDo you remember\nwhat day it is?")
+        try check(multiLine.displayed(.original, order: .translation) == "你忘了今天是什么日子吗？")
+        try check(multiLine.displayed(.chinese, order: .translation) == "你忘了今天是什么日子吗？")
+        try check(multiLine.displayed(.originalFirst, order: .translation) == "你忘了今天是什么日子吗？\nDo you remember\nwhat day it is?")
+        let nonLetterBlock = Cue(start: 0, end: 1000, text: "中文一\n中文二\n2025")
+        try check(nonLetterBlock.displayed(.chinese, order: .automatic) == nonLetterBlock.text)
+        // Dual-event bilingual cue pairs preserve per-cue formatting and 84% secondary flagging.
+        let enDual = Cue(start: 1000, end: 3000, text: "Hello world", italic: true)
+        let zhDual = Cue(start: 1000, end: 3000, text: "你好世界", bold: true)
+        let dualAuto = Cue.renderLines(for: [enDual, zhDual], mode: .originalFirst, order: .automatic)
+        try check(dualAuto.map(\.text) == ["Hello world", "你好世界"])
+        try check(dualAuto.map(\.isSecondary) == [true, false])
+        try check(dualAuto[0].cue.italic && dualAuto[1].cue.bold)
+        let dualZhFirst = Cue.renderLines(for: [enDual, zhDual], mode: .chineseFirst, order: .automatic)
+        try check(dualZhFirst.map(\.text) == ["你好世界", "Hello world"])
+        try check(dualZhFirst.map(\.isSecondary) == [false, true])
+        let dualTransFirst = Cue.renderLines(for: [enDual, zhDual], mode: .translationFirst, order: .original)
+        try check(dualTransFirst.map(\.text) == ["你好世界", "Hello world"])
+        try check(dualTransFirst.map(\.isSecondary) == [false, true])
+        let dualZhOnly = Cue.renderLines(for: [enDual, zhDual], mode: .chinese, order: .automatic)
+        try check(dualZhOnly.map(\.text) == ["你好世界"] && dualZhOnly.map(\.isSecondary) == [false])
+        let dualOrigOnly = Cue.renderLines(for: [enDual, zhDual], mode: .original, order: .automatic)
+        try check(dualOrigOnly.map(\.text) == ["Hello world"] && dualOrigOnly.map(\.isSecondary) == [false])
+        let dualManualSwap = Cue.renderLines(for: [enDual, zhDual], mode: .originalFirst, order: .translation)
+        try check(dualManualSwap.map(\.text) == ["你好世界", "Hello world"])
+        try check(dualManualSwap.map(\.isSecondary) == [false, true])
+        // Same-language simultaneous cues and Chinese + non-letter symbols are not merged as bilingual.
+        let zhDual2 = Cue(start: 1000, end: 3000, text: "另一句中文")
+        let sameLang = Cue.renderLines(for: [zhDual, zhDual2], mode: .chinese, order: .automatic)
+        try check(sameLang.map(\.text) == ["你好世界", "另一句中文"] && sameLang.allSatisfy { !$0.isSecondary })
+        let musicCue = Cue(start: 1000, end: 3000, text: "♪ ♫")
+        let nonLetterDual = Cue.renderLines(for: [zhDual, musicCue], mode: .chinese, order: .automatic)
+        try check(nonLetterDual.map(\.text) == ["你好世界", "♪ ♫"] && nonLetterDual.allSatisfy { !$0.isSecondary })
+        // Parser: literal "-->" inside dialogue, WebVTT "Style"/"Region" cue IDs, extended entities, ASS Bold >= 600.
+        let literalArrows = """
+        1
+        00:00:01,000 --> 00:00:04,000
+        From 10:00 --> 12:00
+        2
+        x --> y
+
+        2
+        00:00:05,000 --> 00:00:06,000
+        Next line
+        """
+        let parsedArrows = try CaptionParser.parse(literalArrows)
+        try check(parsedArrows.cues.count == 2 && parsedArrows.skipped == 0)
+        try check(parsedArrows.cues[0].text == "From 10:00 --> 12:00\n2\nx --> y")
+        try check(parsedArrows.cues[1].text == "Next line")
+        let vttBlocksAndIds = """
+        WEBVTT
+
+        STYLE
+        ::cue { color: white; }
+
+        REGION
+        id:top
+
+        Style
+        00:01.000 --> 00:02.000
+        Cue named Style
+
+        Region
+        00:03.000 --> 00:04.000
+        Cue named Region
+        """
+        let parsedVttIds = try CaptionParser.parse(vttBlocksAndIds)
+        try check(parsedVttIds.cues.map(\.text) == ["Cue named Style", "Cue named Region"])
+        let entitiesSrt = """
+        1
+        00:00:01,000 --> 00:00:02,000
+        &mdash;&ndash;&hellip;&lsquo;a&rsquo;&ldquo;b&rdquo; &#x4E2D;&#25991; &amp;lt; &#0; &#xD800; &#x7F;
+        """
+        let parsedEntities = try CaptionParser.parse(entitiesSrt)
+        try check(parsedEntities.cues.count == 1)
+        try check(parsedEntities.cues[0].text == "\u{2014}\u{2013}\u{2026}\u{2018}a\u{2019}\u{201C}b\u{201D} 中文 &lt; &#0; &#xD800; &#x7F;")
+        let assWeights = """
+        [V4+ Styles]
+        Format: Name,Fontname,Fontsize,Bold,Italic,Underline
+        Style: Semi,Arial,20,600,0,0
+        Style: Heavy,Arial,20,700,0,0
+        Style: Regular,Arial,20,400,0,0
+        [Events]
+        Format: Start,End,Style,Text
+        Dialogue: 0:00:01.00,0:00:02.00,Semi,Bold600
+        Dialogue: 0:00:02.00,0:00:03.00,Heavy,Bold700
+        Dialogue: 0:00:03.00,0:00:04.00,Heavy,{\\b0}ResetBold
+        Dialogue: 0:00:04.00,0:00:05.00,Regular,Normal400
+        """
+        let parsedWeights = try CaptionParser.parse(assWeights)
+        try check(parsedWeights.cues.map(\.bold) == [true, true, false, false])
+        // CaptionLayout normalizedElevation & iPhone SE AX-large controls=0 geometry.
+        try check(CaptionLayout.normalizedElevation(-0.5) == 0)
+        try check(CaptionLayout.normalizedElevation(0.004) == 0)
+        try check(CaptionLayout.normalizedElevation(0.005) == 0.005)
+        try check(CaptionLayout.normalizedElevation(1.5) == 1.0)
+        let seSafe = CGRect(x: 12, y: 0, width: 351, height: 603)
+        let seWidePic = CGRect(x: 0, y: 196, width: 375, height: 211)
+        let seSpace = CaptionLayout.spaceBelow(picture: seWidePic, safe: seSafe, controls: 0)
+        try check(seSpace > 165 && seSpace < 185)
+        let seFitted = CaptionLayout.fittedSize(preferred: 40, base: 20, available: seSpace) { $0 * 4.8 }
+        try check(seFitted > 20 && seFitted < 40 && seFitted * 4.8 <= seSpace && (seFitted + 0.5) * 4.8 > seSpace)
+        let seFrame = CaptionLayout.frame(content: CGSize(width: 320, height: 170),
+                                          safe: seSafe, picture: seWidePic, controls: 0, elevation: 0)
+        try check(seSafe.contains(seFrame) && seFrame.minY > seWidePic.maxY
+                  && seFrame.maxY > seSafe.maxY - 42 && seFrame.maxY <= seSafe.maxY)
+        try check(CaptionLayout.frame(content: CGSize(width: 260, height: 52),
+                                      safe: seSafe, picture: seWidePic, controls: 0, elevation: 0.004)
+                  == CaptionLayout.frame(content: CGSize(width: 260, height: 52),
+                                         safe: seSafe, picture: seWidePic, controls: 0, elevation: 0))
+
+        // PlaybackRules: rate clamp, A-B loop, subtitle alignment, per-video memory, chapters,
+        // horizontal scrub cancel, codec/channel formatting, search, compatible container extensions.
+        try check(PlaybackRules.clampPlaybackRate(0.2) == 0.5)
+        try check(PlaybackRules.clampPlaybackRate(1.25) == 1.25)
+        try check(PlaybackRules.clampPlaybackRate(3.5) == 2.0)
+        try check(PlaybackRules.clampPlaybackRate(.nan) == 1.0)
+        try check(PlaybackRules.clampPlaybackRate(.infinity) == 1.0)
+        let abOff = ABLoopState.off
+        try check(!abOff.isActive && abOff.pointA == nil && abOff.range == nil)
+        let abClampedLow = PlaybackRules.setABPointA(at: -200, durationMs: 60_000)
+        try check(abClampedLow == .pointA(0) && abClampedLow.pointA == 0 && !abClampedLow.isActive && abClampedLow.range == nil)
+        try check(PlaybackRules.setABPointA(at: 75_000, durationMs: 60_000) == .pointA(60_000))
+        try check(PlaybackRules.setABPointB(from: .off, at: 5000, durationMs: 60_000) == nil)
+        let abA = PlaybackRules.setABPointA(at: 5000, durationMs: 60_000)
+        try check(PlaybackRules.setABPointB(from: abA, at: 5499, durationMs: 60_000) == nil)
+        let abExact = PlaybackRules.setABPointB(from: abA, at: 5500, durationMs: 60_000)
+        try check(abExact == .active(5000...5500) && abExact?.isActive == true && abExact?.pointA == 5000 && abExact?.range == 5000...5500)
+        let abSwapped = PlaybackRules.setABPointB(from: .pointA(10_000), at: 4000, durationMs: 60_000)
+        try check(abSwapped == .active(4000...10_000))
+        try check(PlaybackRules.setABPointB(from: .pointA(10_000), at: 9600, durationMs: 60_000) == nil)
+        try check(PlaybackRules.setABPointB(from: .pointA(58_000), at: 70_000, durationMs: 60_000) == .active(58_000...60_000))
+        try check(PlaybackRules.setABPointB(from: abExact!, at: 20_000, durationMs: 60_000) == nil)
+        try check(PlaybackRules.alignedSubtitleOffset(cueStart: 29_000, playbackPosition: 30_000) == 1000)
+        try check(PlaybackRules.alignedSubtitleOffset(cueStart: 30_000, playbackPosition: 28_500) == -1500)
+        try check(PlaybackRules.alignedSubtitleOffset(cueStart: 0, playbackPosition: 100_000_000) == 86_400_000)
+        try check(PlaybackRules.alignedSubtitleOffset(cueStart: 100_000_000, playbackPosition: 0) == -86_400_000)
+        try check(PlaybackRules.resolvedPlaybackRate(saved: 1.5, defaultRate: 1.0, remember: true) == 1.5)
+        try check(PlaybackRules.resolvedPlaybackRate(saved: 1.5, defaultRate: 1.25, remember: false) == 1.25)
+        try check(PlaybackRules.resolvedPlaybackRate(saved: nil, defaultRate: 1.25, remember: true) == 1.25)
+        try check(PlaybackRules.resolvedPlaybackRate(saved: 3.0, defaultRate: 1.0, remember: true) == 2.0)
+        try check(PlaybackRules.resolvedPlaybackRate(saved: .nan, defaultRate: 1.5, remember: true) == 1.5)
+        try check(PlaybackRules.resolvedPlaybackRate(saved: nil, defaultRate: 0.1, remember: false) == 0.5)
+        let audioTracks = [(id: 1, name: "中文"), (id: 2, name: "English"), (id: 3, name: "English")]
+        try check(PlaybackRules.matchAudioTrack(tracks: [], savedID: 1, savedName: "中文") == nil)
+        try check(PlaybackRules.matchAudioTrack(tracks: audioTracks, savedID: 3, savedName: "English") == 3)
+        try check(PlaybackRules.matchAudioTrack(tracks: audioTracks, savedID: 1, savedName: "English") == 2)
+        try check(PlaybackRules.matchAudioTrack(tracks: audioTracks, savedID: 1, savedName: "OldName") == 1)
+        try check(PlaybackRules.matchAudioTrack(tracks: audioTracks, savedID: 2, savedName: nil) == 2)
+        try check(PlaybackRules.matchAudioTrack(tracks: audioTracks, savedID: 9, savedName: "French") == nil)
+        try check(PlaybackRules.chapterIndex(at: 0, starts: []) == nil)
+        try check(PlaybackRules.chapterIndex(at: 500, starts: [1000, 5000]) == nil)
+        try check(PlaybackRules.chapterIndex(at: 0, starts: [0, 10_000, 25_000]) == 0)
+        try check(PlaybackRules.chapterIndex(at: 9_999, starts: [0, 10_000, 25_000]) == 0)
+        try check(PlaybackRules.chapterIndex(at: 10_000, starts: [0, 10_000, 25_000]) == 1)
+        try check(PlaybackRules.chapterIndex(at: 25_000, starts: [0, 10_000, 25_000]) == 2)
+        try check(PlaybackRules.shouldCancelHorizontalScrub(translationX: 100, translationY: -60))
+        try check(!PlaybackRules.shouldCancelHorizontalScrub(translationX: 100, translationY: -59))
+        try check(!PlaybackRules.shouldCancelHorizontalScrub(translationX: 200, translationY: -70))
+        try check(PlaybackRules.shouldCancelHorizontalScrub(translationX: -20, translationY: -80))
+        try check(!PlaybackRules.shouldCancelHorizontalScrub(translationX: 0, translationY: 80))
+        try check(!PlaybackRules.shouldCancelHorizontalScrub(translationX: .nan, translationY: -100))
+        try check(PlaybackRules.codecDisplayName(fourCC: "avc1") == "H.264")
+        try check(PlaybackRules.codecDisplayName(fourCC: "hvc1") == "HEVC")
+        try check(PlaybackRules.codecDisplayName(fourCC: "vp09") == "VP9")
+        try check(PlaybackRules.codecDisplayName(fourCC: "av01") == "AV1")
+        try check(PlaybackRules.codecDisplayName(fourCC: "mp4a") == "AAC")
+        try check(PlaybackRules.codecDisplayName(fourCC: "ec-3") == "E-AC-3")
+        try check(PlaybackRules.codecDisplayName(fourCC: "opus") == "Opus")
+        try check(PlaybackRules.codecDisplayName(fourCC: "flac") == "FLAC")
+        try check(PlaybackRules.codecDisplayName(fourCC: ".mp3") == "MP3")
+        try check(PlaybackRules.codecDisplayName(fourCC: "wmv3") == "WMV / VC-1")
+        try check(PlaybackRules.codecDisplayName(fourCC: "abcd") == "ABCD")
+        try check(PlaybackRules.codecDisplayName(fourCC: "   ") == "")
+        try check(PlaybackRules.codecDisplayName(fourCC: "\u{0001}\u{0002}") == "")
+        try check(PlaybackRules.channelLayoutLabel(0) == "")
+        try check(PlaybackRules.channelLayoutLabel(1) == "单声道")
+        try check(PlaybackRules.channelLayoutLabel(2) == "立体声")
+        try check(PlaybackRules.channelLayoutLabel(6) == "5.1 声道")
+        try check(PlaybackRules.channelLayoutLabel(8) == "7.1 声道")
+        try check(PlaybackRules.channelLayoutLabel(4) == "4 声道")
+        try check(PlaybackRules.matchesSearch(name: "First Light.mp4", query: "  "))
+        try check(PlaybackRules.matchesSearch(name: "First Light.mp4", query: "light"))
+        try check(PlaybackRules.matchesSearch(name: "测试影片.mkv", query: "影片"))
+        try check(!PlaybackRules.matchesSearch(name: "First Light.mp4", query: "Night"))
+        for ext in ["mkv", "MKV", "avi", "webm", "flv", "wmv", "ts", "m2ts", "mpg", "mpeg"] {
+            try check(PlaybackRules.isCompatiblePreferredExtension(ext))
+        }
+        for ext in ["mp4", "mov", "m4v", "3gp", "srt", ""] {
+            try check(!PlaybackRules.isCompatiblePreferredExtension(ext))
+        }
+        let mediaDetails = MediaDetails(width: 1920, height: 1080, fps: 24, videoCodec: "H.264", audioCodec: "AAC", audioChannels: 2, fileSizeBytes: 1024)
+        try check(mediaDetails == MediaDetails(width: 1920, height: 1080, fps: 24, videoCodec: "H.264", audioCodec: "AAC", audioChannels: 2, fileSizeBytes: 1024))
+
+        // Storage/Library: legacy Entry backward-compatible decode, full round-trip, CaptionStylePreset.
+        let legacyJSON = """
+        {"id":"11111111-1111-1111-1111-111111111111","video":{"name":"clip.mp4","key":"/a/clip.mp4"},"position":42000,"duration":120000,"updated":1000,"finished":false,"disabled":false,"offset":-500,"order":"自动判断"}
+        """
+        let decodedLegacy = try JSONDecoder().decode(Entry.self, from: Data(legacyJSON.utf8))
+        try check(decodedLegacy.video.name == "clip.mp4" && decodedLegacy.position == 42000 && decodedLegacy.continuing)
+        try check(decodedLegacy.offset == -500 && decodedLegacy.order == .automatic)
+        try check(decodedLegacy.playbackRate == nil && decodedLegacy.audioTrackID == nil && decodedLegacy.audioTrackName == nil)
+        try check(decodedLegacy.fillScreen == nil && decodedLegacy.audioDelayMs == nil)
+        var richEntry = Entry(
+            video: FileRef(bookmark: nil, relative: "copy.mkv", child: nil, name: "movie.mkv", key: "copy/copy.mkv"),
+            position: 15_000,
+            duration: 90_000,
+            finished: false,
+            subtitle: FileRef(bookmark: nil, relative: nil, child: "movie.srt", name: "movie.srt", key: "/subs/movie.srt"),
+            charset: .gb,
+            disabled: false,
+            offset: 250,
+            order: .translation,
+            playbackRate: 1.5,
+            audioTrackID: 2,
+            audioTrackName: "English",
+            fillScreen: true,
+            audioDelayMs: -150
+        )
+        let roundTrip = try JSONDecoder().decode(Entry.self, from: try JSONEncoder().encode(richEntry))
+        try check(roundTrip.id == richEntry.id && roundTrip.video.relative == "copy.mkv")
+        try check(roundTrip.subtitle?.child == "movie.srt" && roundTrip.charset == .gb && roundTrip.order == .translation)
+        try check(roundTrip.playbackRate == 1.5 && roundTrip.audioTrackID == 2 && roundTrip.audioTrackName == "English")
+        try check(roundTrip.fillScreen == true && roundTrip.audioDelayMs == -150)
+        richEntry.finished = true
+        try check(!richEntry.continuing)
+        try check(Set(CaptionStylePreset.allCases.map(\.id)).count == 4)
+        try check(CaptionStylePreset.allCases.allSatisfy { !$0.title.isEmpty })
+        try check(CaptionStylePreset.matching(CaptionStyle()) == .standard)
+        for preset in CaptionStylePreset.allCases {
+            var style = CaptionStyle(size: 26, foreground: [0.2, 0.3, 0.4], stroke: 2.5, outline: [0.5, 0.5, 0.5],
+                                     opacity: 0.9, elevation: 0.35, spacing: 6.0, mode: .chineseFirst)
+            preset.apply(to: &style)
+            try check(style.size == 26 && style.elevation == 0.35 && style.spacing == 6.0 && style.mode == .chineseFirst)
+            try check(CaptionStylePreset.matching(style) == preset)
+        }
+        var nudged = CaptionStyle()
+        CaptionStylePreset.softBackdrop.apply(to: &nudged)
+        nudged.opacity += 0.015
+        try check(CaptionStylePreset.matching(nudged) == .softBackdrop)
+        nudged.opacity += 0.05
+        try check(CaptionStylePreset.matching(nudged) == nil)
         return checks
     }
 }
@@ -459,6 +737,6 @@ struct Regression {
 #else
 import XCTest
 final class CoreTests: XCTestCase {
-    func testRegression() throws { XCTAssertGreaterThan(try Regression.run(), 1100) }
+    func testRegression() throws { XCTAssertGreaterThan(try Regression.run(), 1850) }
 }
 #endif

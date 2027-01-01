@@ -20,8 +20,11 @@ export_screens() {
     fi
     if [[ -d "$report" ]]; then
         if [[ "${CONCISE_REPORT:-0}" == 1 ]]; then
-            xcrun xcresulttool export attachments --path "$report" --output-path "$report-attachments"
-            python3 Scripts/compact.py --concise "$report-attachments" out/screenshots
+            if xcrun xcresulttool export attachments --path "$report" --output-path "$report-attachments"; then
+                python3 Scripts/compact.py --concise "$report-attachments" out/screenshots || echo "Concise attachment export failed; attachments remain in xcresult"
+            else
+                echo "Attachments remain in xcresult"
+            fi
         else
             xcrun xcresulttool export attachments --path "$report" --output-path out/screenshots || echo "Attachments remain in xcresult"
         fi

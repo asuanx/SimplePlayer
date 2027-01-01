@@ -27,9 +27,10 @@ struct Settings: View {
                         ForEach(PlaybackRules.longPressSpeeds, id: \.self) { Text(speedLabel($0)).tag($0) }
                     }
                     Toggle("增强手势", isOn: $prefs.gestures)
+                    Toggle("按视频记忆播放参数", isOn: $prefs.rememberVideoSettings)
                 } header: { Text("播放") } footer: {
                     if prefs.gestures {
-                        Text("播放时长按画面可临时加速。兼容播放还支持左右双击跳转、横滑定位、左侧竖滑调亮度和双指缩放。")
+                        Text("播放时长按画面可临时加速，支持左右双击跳转、中间双击播停、横滑定位、左侧竖滑调亮度和双指缩放。")
                     }
                 }
                 Section {
@@ -62,13 +63,7 @@ struct Settings: View {
                     Button("恢复默认设置", role: .destructive) { reset = true }
                         .confirmationDialog("恢复播放和字幕默认值？记录和应用锁保持不变。", isPresented: $reset, titleVisibility: .visible) {
                             Button("恢复默认", role: .destructive) {
-                                prefs.style = CaptionStyle()
-                                prefs.rate = 1
-                                prefs.skipInterval = 10
-                                prefs.longPressSpeed = 2.0
-                                prefs.showRemainingTime = false
-                                prefs.gestures = true
-                                prefs.folder = nil
+                                prefs.reset()
                             }
                         }
                 }
@@ -150,7 +145,7 @@ struct EncodingSheet: View {
                                 Text("\(choice.timeline.cues.count) 条")
                                     .font(.subheadline.monospacedDigit())
                                     .foregroundStyle(.secondary)
-                                if session.entry?.charset == choice.charset {
+                                if session.entry?.subtitle?.key == item.ref.key && session.entry?.charset == choice.charset {
                                     Image(systemName: "checkmark")
                                         .foregroundStyle(.tint)
                                         .accessibilityLabel("当前编码")
@@ -297,10 +292,6 @@ struct CaptionSettings: View {
                     }
                     .toolbar {
                         ToolbarItem(placement: .confirmationAction) { Button("完成") { close() } }
-                        ToolbarItemGroup(placement: .keyboard) {
-                            Spacer()
-                            if editingOffset { Button("应用并收起") { apply() } }
-                        }
                     }
             }
             .presentationDragIndicator(.visible)
@@ -364,13 +355,15 @@ struct CaptionSettings: View {
                 }
                 ViewThatFits(in: .horizontal) {
                     HStack {
-                        Button("应用偏移") { apply() }.lineLimit(1).frame(minHeight: 44)
+                        Button("应用偏移") { apply() }.lineLimit(1).frame(minWidth: 44, minHeight: 44)
                         Spacer()
-                        Button("归零") { editingOffset = false; session.setOffset(0); input = "0" }.lineLimit(1).frame(minHeight: 44)
+                        Button("归零") { editingOffset = false; session.setOffset(0); input = "0" }
+                            .lineLimit(1).frame(minWidth: 44, minHeight: 44)
                     }
                     VStack(alignment: .leading, spacing: 6) {
-                        Button("应用偏移") { apply() }.frame(minHeight: 44)
-                        Button("归零") { editingOffset = false; session.setOffset(0); input = "0" }.frame(minHeight: 44)
+                        Button("应用偏移") { apply() }.frame(minWidth: 44, minHeight: 44)
+                        Button("归零") { editingOffset = false; session.setOffset(0); input = "0" }
+                            .frame(minWidth: 44, minHeight: 44)
                     }
                 }.buttonStyle(.borderless)
                 ViewThatFits(in: .horizontal) {
@@ -440,6 +433,13 @@ struct CaptionSettings: View {
             }
             if session.timeline != nil {
                 CueNavigationSection(session: session)
+            }
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .toolbar {
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                if editingOffset { Button("应用并收起") { apply() } }
             }
         }
         .onAppear { input = String(session.offset) }
@@ -524,9 +524,11 @@ private struct CaptionBrowser: View {
     let closeSheet: () -> Void
     @State private var query = ""
     @State private var cachedItems: [Item] = []
+    @State private var filteredItems: [Item] = []
+    @State private var buildToken = 0
     @State private var building = false
 
-    private struct Item: Identifiable {
+    struct Item: Identifiable {
         let id: Int
         let cue: Cue
         let display: String
@@ -542,6 +544,11 @@ private struct CaptionBrowser: View {
         let offset: Int
     }
 
+    private struct FilterKey: Equatable {
+        let buildToken: Int
+        let query: String
+    }
+
     private var cacheKey: CacheKey {
         CacheKey(
             captionEvent: session.captionEvent,
@@ -553,13 +560,11 @@ private struct CaptionBrowser: View {
         )
     }
 
-    private var filteredItems: [Item] {
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return cachedItems }
-        return cachedItems.filter { $0.display.localizedCaseInsensitiveContains(trimmed) }
+    private var hasQuery: Bool {
+        !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    private var currentIndex: Int? {
+    private func currentIndex() -> Int? {
         guard let cues = session.timeline?.cues, !cues.isEmpty else { return nil }
         if let active = session.active.first, let exact = cues.firstIndex(of: active) {
             return exact
@@ -586,32 +591,78 @@ private struct CaptionBrowser: View {
         return try await withTaskCancellationHandler(operation: { try await job.value }, onCancel: { job.cancel() })
     }
 
+    private static func filterItems(_ items: [Item], query: String) async throws -> [Item] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return items }
+        if items.count <= 200 {
+            return items.filter { $0.display.localizedCaseInsensitiveContains(trimmed) }
+        }
+        let job = Task.detached(priority: .userInitiated) { () throws -> [Item] in
+            var output: [Item] = []
+            for (index, item) in items.enumerated() {
+                if index & 63 == 0 { try Task.checkCancellation() }
+                if item.display.localizedCaseInsensitiveContains(trimmed) {
+                    output.append(item)
+                }
+            }
+            return output
+        }
+        return try await withTaskCancellationHandler(operation: { try await job.value }, onCancel: { job.cancel() })
+    }
+
+    private func align(to cue: Cue) {
+        session.alignSubtitle(to: cue)
+        if UIAccessibility.isVoiceOverRunning {
+            let message = String(localized: "已对齐字幕，当前偏移 \(session.offset) 毫秒")
+            UIAccessibility.post(notification: .announcement, argument: message)
+        }
+        closeSheet()
+    }
+
     var body: some View {
         let rows = filteredItems
-        let hasQuery = !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         ScrollViewReader { proxy in
             let listArea = VStack(spacing: 0) {
                 if inDrawer {
                     HStack(spacing: 8) {
-                        Image(systemName: "magnifyingglass")
-                            .foregroundStyle(.secondary)
-                            .accessibilityHidden(true)
-                        TextField("搜索对白", text: $query)
-                            .autocorrectionDisabled()
-                        if !query.isEmpty {
-                            Button {
-                                query = ""
-                            } label: {
-                                Image(systemName: "xmark.circle.fill")
-                                    .foregroundStyle(.secondary)
+                        HStack(spacing: 8) {
+                            Image(systemName: "magnifyingglass")
+                                .foregroundStyle(.secondary)
+                                .accessibilityHidden(true)
+                            TextField("搜索对白", text: $query)
+                                .autocorrectionDisabled()
+                            if !query.isEmpty {
+                                Button {
+                                    query = ""
+                                } label: {
+                                    Image(systemName: "xmark.circle.fill")
+                                        .foregroundStyle(.secondary)
+                                        .frame(minWidth: 44, minHeight: 44)
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("清除搜索")
                             }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel("取消")
+                        }
+                        .padding(.leading, 10)
+                        .padding(.trailing, query.isEmpty ? 10 : 0)
+                        .frame(minHeight: 44)
+                        .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        if !hasQuery && !cachedItems.isEmpty {
+                            Button {
+                                if let index = currentIndex() {
+                                    proxy.scrollTo(index, anchor: .center)
+                                }
+                            } label: {
+                                Label("定位当前", systemImage: "scope")
+                                    .labelStyle(.iconOnly)
+                                    .frame(width: 44, height: 44)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.bordered)
+                            .accessibilityIdentifier("locateCurrentCaption")
                         }
                     }
-                    .padding(.horizontal, 10)
-                    .frame(minHeight: 36)
-                    .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                     .padding(.horizontal, 12)
                     .padding(.vertical, 8)
                 }
@@ -623,39 +674,64 @@ private struct CaptionBrowser: View {
                         ContentUnavailableView.search(text: query)
                     } else {
                         List(rows) { item in
-                            let isCurrent = session.active.contains(item.cue)
-                            Button {
-                                session.jump(to: item.cue)
-                                closeSheet()
-                            } label: {
-                                HStack(alignment: .top, spacing: 12) {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text("#\(item.id + 1)")
-                                            .font(.caption2.monospacedDigit())
-                                            .foregroundStyle(.secondary)
-                                        Text(playbackTime(item.shiftedStart))
-                                            .font(.caption.monospacedDigit().weight(.medium))
-                                            .foregroundStyle(isCurrent ? Color.accentColor : Color.secondary)
+                            let canRepeat = PlaybackRules.cueRepeatRange(
+                                cues: [item.cue],
+                                offset: session.offset,
+                                duration: session.duration
+                            ) != nil && session.sleepTimer != .endOfVideo
+                            CaptionBrowserRow(
+                                session: session,
+                                item: item,
+                                onJump: {
+                                    session.jump(to: item.cue)
+                                    closeSheet()
+                                }
+                            )
+                            .swipeActions(edge: .leading, allowsFullSwipe: true) {
+                                Button {
+                                    align(to: item.cue)
+                                } label: {
+                                    Label("对齐至此", systemImage: "arrow.left.and.right")
+                                }
+                                .tint(.blue)
+                            }
+                            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                                if canRepeat {
+                                    Button {
+                                        if session.repeatCue(item.cue) {
+                                            closeSheet()
+                                        }
+                                    } label: {
+                                        Label("循环此句", systemImage: "repeat.1")
                                     }
-                                    .frame(minWidth: 52, alignment: .leading)
-                                    Text(item.display)
-                                        .foregroundStyle(.primary)
-                                        .multilineTextAlignment(.leading)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                    if isCurrent {
-                                        Image(systemName: "speaker.wave.2.fill")
-                                            .font(.caption)
-                                            .foregroundStyle(.tint)
-                                            .accessibilityLabel("当前对白")
+                                    .tint(.indigo)
+                                }
+                            }
+                            .contextMenu {
+                                Button {
+                                    session.jump(to: item.cue)
+                                    closeSheet()
+                                } label: {
+                                    Label("跳到此句", systemImage: "arrow.right.to.line")
+                                }
+                                Button {
+                                    align(to: item.cue)
+                                } label: {
+                                    Label("对齐到当前时刻", systemImage: "arrow.left.and.right")
+                                }
+                                if canRepeat {
+                                    Button {
+                                        if session.repeatCue(item.cue) {
+                                            closeSheet()
+                                        }
+                                    } label: {
+                                        Label("循环此句", systemImage: "repeat.1")
                                     }
                                 }
-                                .padding(.vertical, 2)
-                                .frame(minHeight: 44)
-                                .contentShape(Rectangle())
                             }
-                            .buttonStyle(.plain)
                             .id(item.id)
                         }
+                        .scrollDismissesKeyboard(.interactively)
                     }
                 }
             }
@@ -663,6 +739,8 @@ private struct CaptionBrowser: View {
                 let targetKey = cacheKey
                 guard let cues = session.timeline?.cues, !cues.isEmpty else {
                     cachedItems = []
+                    filteredItems = []
+                    buildToken += 1
                     building = false
                     return
                 }
@@ -674,14 +752,27 @@ private struct CaptionBrowser: View {
                     let built = try await Self.buildItems(cues: cues, mode: mode, order: order, offset: offset)
                     guard !Task.isCancelled, cacheKey == targetKey else { return }
                     cachedItems = built
+                    if !hasQuery { filteredItems = built }
+                    buildToken += 1
                     building = false
-                    if let index = currentIndex {
+                    if !hasQuery, let index = currentIndex() {
                         proxy.scrollTo(index, anchor: .center)
                     }
                 } catch {
                     if !Task.isCancelled && cacheKey == targetKey {
                         building = false
                     }
+                }
+            }
+            .task(id: FilterKey(buildToken: buildToken, query: query)) {
+                let snapshot = cachedItems
+                let currentQuery = query
+                do {
+                    let matched = try await Self.filterItems(snapshot, query: currentQuery)
+                    guard !Task.isCancelled else { return }
+                    filteredItems = matched
+                } catch {
+                    return
                 }
             }
             if inDrawer {
@@ -691,8 +782,61 @@ private struct CaptionBrowser: View {
                     .navigationTitle("全部字幕")
                     .navigationBarTitleDisplayMode(.inline)
                     .searchable(text: $query, prompt: "搜索对白")
+                    .toolbar {
+                        if !hasQuery && !cachedItems.isEmpty {
+                            ToolbarItem(placement: .topBarTrailing) {
+                                Button {
+                                    if let index = currentIndex() {
+                                        proxy.scrollTo(index, anchor: .center)
+                                    }
+                                } label: {
+                                    Label("定位当前", systemImage: "scope")
+                                }
+                                .accessibilityIdentifier("locateCurrentCaption")
+                            }
+                        }
+                    }
             }
         }
+    }
+}
+
+/// Isolate per-row active cue observation so subtitle updates only refresh the affected rows
+/// instead of re-filtering and diffing the entire subtitle list on the main thread.
+private struct CaptionBrowserRow: View {
+    let session: Session
+    let item: CaptionBrowser.Item
+    let onJump: () -> Void
+
+    var body: some View {
+        let isCurrent = session.active.contains(item.cue)
+        Button(action: onJump) {
+            HStack(alignment: .top, spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("#\(item.id + 1)")
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                    Text(playbackTime(item.shiftedStart))
+                        .font(.caption.monospacedDigit().weight(.medium))
+                        .foregroundStyle(isCurrent ? Color.accentColor : Color.secondary)
+                }
+                .frame(minWidth: 52, alignment: .leading)
+                Text(item.display)
+                    .foregroundStyle(.primary)
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if isCurrent {
+                    Image(systemName: "speaker.wave.2.fill")
+                        .font(.caption)
+                        .foregroundStyle(.tint)
+                        .accessibilityLabel("当前对白")
+                }
+            }
+            .padding(.vertical, 2)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }
 
@@ -718,6 +862,13 @@ struct StyleEditor: View {
         )
     }
 
+    private var elevationBinding: Binding<Double> {
+        Binding(
+            get: { prefs.style.elevation < 0.005 ? 0 : prefs.style.elevation },
+            set: { prefs.style.elevation = $0 < 0.005 ? 0 : min(1, $0) }
+        )
+    }
+
     private func color(_ binding: Binding<[Double]>) -> Binding<Color> {
         Binding(get: { Color(uiColor: UIColor(rgb: binding.wrappedValue)) }, set: { new in
             var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
@@ -731,7 +882,34 @@ struct StyleEditor: View {
         })
     }
 
+    @ViewBuilder private func presetButton(_ preset: CaptionStylePreset, active: Bool) -> some View {
+        let label = Text(LocalizedStringKey(preset.title))
+            .font(.subheadline.weight(.medium))
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
+            .frame(maxWidth: .infinity, minHeight: 44)
+        if active {
+            Button {
+                var updated = prefs.style
+                preset.apply(to: &updated)
+                prefs.style = updated
+            } label: { label }
+                .buttonStyle(.borderedProminent)
+                .accessibilityAddTraits(.isSelected)
+                .accessibilityIdentifier("preset_\(preset.rawValue)")
+        } else {
+            Button {
+                var updated = prefs.style
+                preset.apply(to: &updated)
+                prefs.style = updated
+            } label: { label }
+                .buttonStyle(.bordered)
+                .accessibilityIdentifier("preset_\(preset.rawValue)")
+        }
+    }
+
     var body: some View {
+        let matchedPreset = CaptionStylePreset.matching(prefs.style)
         let editor = VStack(spacing: 0) {
             ScrollView {
                 CaptionPreview(cues: [cue ?? Cue(start: 0, end: 1, text: "Subtitle preview\n字幕样式预览")],
@@ -742,6 +920,14 @@ struct StyleEditor: View {
             .frame(height: viewportHeight)
             .background(Color(uiColor: .systemGray2))
             Form {
+                Section("样式预设") {
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+                        ForEach(CaptionStylePreset.allCases) { preset in
+                            presetButton(preset, active: matchedPreset == preset)
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
                 Section(cue == nil ? "排版示例" : "首条字幕") {
                     Picker("显示方式", selection: $prefs.style.mode) {
                         ForEach(Reading.allCases, id: \.self) { Text(LocalizedStringKey($0.rawValue)).tag($0) }
@@ -759,11 +945,11 @@ struct StyleEditor: View {
                         .accessibilityIdentifier("captionOpacity")
                 }
                 Section {
-                    Slider(value: $prefs.style.elevation)
+                    Slider(value: elevationBinding)
                         .accessibilityLabel("字幕位置")
                         .accessibilityIdentifier("captionElevation")
                 } header: {
-                    let level = Int((prefs.style.elevation * 100).rounded())
+                    let level = Int((elevationBinding.wrappedValue * 100).rounded())
                     Text(level == 0 ? "垂直位置 · 自动" : "垂直位置 · \(level)%")
                 } footer: {
                     Text("自动位置优先使用竖屏下方的黑边。进度条出现或收起时，字幕位置保持不变。")

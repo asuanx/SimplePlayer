@@ -247,10 +247,50 @@ enum SleepTimer: Int, CaseIterable, Identifiable, Hashable {
     }
 }
 
+enum ABLoopState: Equatable {
+    case off
+    case pointA(Int)
+    case active(ClosedRange<Int>)
+
+    var isActive: Bool {
+        if case .active = self { return true }
+        return false
+    }
+
+    var pointA: Int? {
+        switch self {
+        case .off: return nil
+        case let .pointA(a): return a
+        case let .active(range): return range.lowerBound
+        }
+    }
+
+    var range: ClosedRange<Int>? {
+        if case let .active(range) = self { return range }
+        return nil
+    }
+}
+
+struct MediaDetails: Equatable {
+    var width: Int
+    var height: Int
+    var fps: Double?
+    var videoCodec: String?
+    var audioCodec: String?
+    var audioChannels: Int?
+    var fileSizeBytes: Int64?
+}
+
 struct PlaybackRules {
     static let skipIntervals = [5, 10, 15, 30]
     static let longPressSpeeds: [Double] = [2.0, 2.5, 3.0]
     static let minCueRepeatDurationMs = 300
+    static let abLoopMinSpanMs = 500
+
+    static func clampPlaybackRate(_ rate: Double) -> Double {
+        guard rate.isFinite else { return 1.0 }
+        return min(2.0, max(0.5, rate))
+    }
 
     static func clampSkipInterval(_ seconds: Int) -> Int {
         skipIntervals.contains(seconds) ? seconds : 10
@@ -258,6 +298,114 @@ struct PlaybackRules {
 
     static func clampLongPressSpeed(_ speed: Double) -> Double {
         longPressSpeeds.first(where: { abs($0 - speed) < 0.01 }) ?? 2.0
+    }
+
+    static func setABPointA(at positionMs: Int, durationMs: Int) -> ABLoopState {
+        let clamped = seek(positionMs, duration: durationMs)
+        return .pointA(clamped)
+    }
+
+    static func setABPointB(from state: ABLoopState, at positionMs: Int, durationMs: Int) -> ABLoopState? {
+        guard case let .pointA(rawA) = state else { return nil }
+        let a = seek(rawA, duration: durationMs)
+        let b = seek(positionMs, duration: durationMs)
+        let lower = min(a, b)
+        let upper = max(a, b)
+        guard upper - lower >= abLoopMinSpanMs else { return nil }
+        return .active(lower...upper)
+    }
+
+    static func alignedSubtitleOffset(cueStart: Int, playbackPosition: Int) -> Int {
+        min(86_400_000, max(-86_400_000, playbackPosition - cueStart))
+    }
+
+    static func resolvedPlaybackRate(saved: Double?, defaultRate: Double, remember: Bool) -> Double {
+        let candidate = (remember ? saved.flatMap { $0.isFinite ? $0 : nil } : nil) ?? defaultRate
+        return clampPlaybackRate(candidate)
+    }
+
+    static func matchAudioTrack(tracks: [(id: Int, name: String)], savedID: Int?, savedName: String?) -> Int? {
+        guard !tracks.isEmpty else { return nil }
+        if let savedName = savedName?.trimmingCharacters(in: .whitespacesAndNewlines), !savedName.isEmpty {
+            if let savedID,
+               let exact = tracks.first(where: {
+                   $0.id == savedID && $0.name.trimmingCharacters(in: .whitespacesAndNewlines) == savedName
+               }) {
+                return exact.id
+            }
+            if let byName = tracks.first(where: {
+                $0.name.trimmingCharacters(in: .whitespacesAndNewlines) == savedName
+            }) {
+                return byName.id
+            }
+        }
+        if let savedID, let byID = tracks.first(where: { $0.id == savedID }) {
+            return byID.id
+        }
+        return nil
+    }
+
+    static func chapterIndex(at positionMs: Int, starts: [Int]) -> Int? {
+        starts.lastIndex(where: { $0 <= positionMs })
+    }
+
+    static func shouldCancelHorizontalScrub(translationX: Double, translationY: Double) -> Bool {
+        guard translationX.isFinite, translationY.isFinite else { return false }
+        return translationY <= -60 && abs(translationY) > abs(translationX) * 0.4
+    }
+
+    static func codecDisplayName(fourCC: String) -> String {
+        let trimmed = fourCC.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+        switch trimmed.lowercased() {
+        case "avc1", "avc3", "h264", "x264": return "H.264"
+        case "hvc1", "hev1", "hevc", "h265", "x265": return "HEVC"
+        case "mp4v", "divx", "xvid", "dx50", "fmp4": return "MPEG-4"
+        case "vp08", "vp80": return "VP8"
+        case "vp09", "vp90": return "VP9"
+        case "av01": return "AV1"
+        case "mp1v", "mp2v", "mpg1", "mpg2", "mpeg": return "MPEG-2"
+        case "wmv1", "wmv2", "wmv3", "wvc1", "vc-1": return "WMV / VC-1"
+        case "mjpg", "jpeg": return "MJPEG"
+        case "apch", "apcn", "apcs", "apco", "ap4h", "ap4x": return "ProRes"
+        case "flv1": return "FLV"
+        case "mp4a", "aac": return "AAC"
+        case "ac-3", "a52", "ac3": return "AC-3"
+        case "ec-3", "eac3": return "E-AC-3"
+        case ".mp3", "mp3", "mpga": return "MP3"
+        case "opus": return "Opus"
+        case "flac": return "FLAC"
+        case "alac": return "ALAC"
+        case "dts", "dtsc", "dtsh", "dtsl", "dtse": return "DTS"
+        case "vorb": return "Vorbis"
+        case "wma1", "wma2", "wmap", "wmal": return "WMA"
+        case "lpcm", "s16l", "s16b", "s24l", "s32l", "fl32", "fl64", "twos", "sowt", "araw", "pcm": return "PCM"
+        case "mlp", "mlpa": return "TrueHD"
+        default:
+            let printable = trimmed.unicodeScalars.allSatisfy { $0.value >= 0x20 && $0.value <= 0x7E }
+            return printable ? trimmed.uppercased() : ""
+        }
+    }
+
+    static func channelLayoutLabel(_ channels: Int) -> String {
+        switch channels {
+        case ...0: return ""
+        case 1: return "单声道"
+        case 2: return "立体声"
+        case 6: return "5.1 声道"
+        case 8: return "7.1 声道"
+        default: return "\(channels) 声道"
+        }
+    }
+
+    static func matchesSearch(name: String, query: String) -> Bool {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return true }
+        return name.localizedCaseInsensitiveContains(trimmed)
+    }
+
+    static func isCompatiblePreferredExtension(_ ext: String) -> Bool {
+        ["mkv", "avi", "webm", "flv", "wmv", "ts", "m2ts", "mpg", "mpeg"].contains(ext.lowercased())
     }
 
     static func horizontalSeekDelta(translationX: Double, width: Double, duration: Int) -> Int {
@@ -294,13 +442,13 @@ struct PlaybackRules {
     }
 
     static func canArmCueRepeat(range: ClosedRange<Int>, actualPosition: Int, seekSucceeded: Bool) -> Bool {
-        seekSucceeded && actualPosition >= range.lowerBound - 300 && actualPosition < range.upperBound
+        seekSucceeded && actualPosition >= range.lowerBound - 600 && actualPosition < range.upperBound
     }
 
     static func isOutsideCueRepeatWindow(range: ClosedRange<Int>, position: Int, rate: Double = 1.0) -> Bool {
         let effectiveRate = rate.isFinite ? max(1.0, rate) : 1.0
         let upperAllowance = max(600, Int((600.0 * effectiveRate).rounded()))
-        return position < range.lowerBound - 300 || position > range.upperBound + upperAllowance
+        return position < range.lowerBound - 600 || position > range.upperBound + upperAllowance
     }
 
     static func hasFirstPicture(displayed: Int, decoded: Int, mediaTime: Int) -> Bool {
@@ -322,7 +470,7 @@ struct PlaybackRules {
         return max(0, cue.start + offset)
     }
     static func canSwitch(_ failure: Failure, used: Bool) -> Bool { failure == .format && !used }
-    static func key(_ url: URL) -> String { url.standardizedFileURL.path }
+    static func key(_ url: URL) -> String { url.resolvingSymlinksInPath().standardizedFileURL.path }
     static let subtitleTypes = ["srt", "ass", "ssa", "vtt"]
     static func match(_ files: [URL], video: URL) -> URL? {
         let base = video.deletingPathExtension().lastPathComponent.lowercased()

@@ -112,10 +112,10 @@ def build(folder, movie, output):
               "录屏从模拟器启动测试程序开始。程序自动载入静音测试片和独立 SRT，测试脚本点按字幕菜单、同步和样式、播放调节。湖面来自原创静帧。",
               f'<video controls playsinline preload="metadata" aria-label="播放操作录屏" poster="{poster}" src="{as_data(movie, "video/mp4")}"></video>')
     block("controls", "播放控制", "轻点画面，显示控制",
-          "MP4 由系统 AVKit 控制。MKV 兼容播放使用原生按钮和滑块。横片竖看时，完整保留宽高比，字幕优先使用下方黑边。",
-          gallery([("wide", "观看中"), ("native-controls", "MP4 · 系统控制"), ("compat-controls", "MKV · 兼容控制")]))
+          "原生解码（AVPlayerLayer）与兼容解码（MobileVLCKit）统一使用系统组件构建的播放控制区。横片竖看时，完整保留宽高比，字幕优先使用下方黑边。",
+          gallery([("wide", "观看中"), ("native-controls", "MP4 · 原生解码控制"), ("compat-controls", "MKV · 兼容解码控制")]))
     block("wide", "横屏", "全屏观看",
-          "同一画面在两条播放路径下的全屏实测。下方两张为兼容播放，点按可以找回退出全屏按钮。",
+          "同一画面在两条解码路径下的统一沉浸全屏实测，顶栏、锁屏与实时字幕体验完全一致。",
           gallery([("native-fullscreen", "MP4 · 全屏"), ("native-full-controls", "MP4 · 点按后"),
                    ("compat-clean", "MKV · 全屏"), ("compat-revealed", "MKV · 点按后")], True))
     subtitle = [("caption-menu", "字幕菜单"), ("caption-settings", "同步和样式")]

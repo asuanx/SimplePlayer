@@ -119,6 +119,7 @@ struct PlaybackAdjustments: View {
                 .font(.body.monospacedDigit())
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
+                ABLoopControls(session: session)
                 HStack(spacing: 16) {
                     Image(systemName: "sun.min.fill").accessibilityHidden(true).frame(width: 24)
                     Slider(value: Binding(get: { session.brightness }, set: session.changeBrightness))
@@ -157,10 +158,12 @@ struct PlaybackAdjustments: View {
                                     Button("-50 毫秒") { session.setAudioDelay(session.audioDelayMs - 50) }
                                         .buttonStyle(.bordered)
                                         .controlSize(.small)
+                                        .disabled(session.audioDelayMs <= -5000)
                                         .frame(maxWidth: .infinity, minHeight: 44)
                                     Button("+50 毫秒") { session.setAudioDelay(session.audioDelayMs + 50) }
                                         .buttonStyle(.bordered)
                                         .controlSize(.small)
+                                        .disabled(session.audioDelayMs >= 5000)
                                         .frame(maxWidth: .infinity, minHeight: 44)
                                 }
                                 Button("归零") { session.setAudioDelay(0) }
@@ -175,19 +178,16 @@ struct PlaybackAdjustments: View {
                             .foregroundStyle(.secondary)
                     }
                 }
-                if let info = session.mediaInfoSummary {
-                    Text(info)
-                        .font(.footnote.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .center)
-                        .padding(.top, 4)
-                }
+                MediaInspector(session: session)
             }
             .padding(.horizontal, inDrawer ? 16 : 24)
             .padding(.vertical, 16)
         }
         .scrollBounceBehavior(.basedOnSize)
         .onAppear { session.syncBrightness() }
+        .onReceive(NotificationCenter.default.publisher(for: UIScreen.brightnessDidChangeNotification)) { _ in
+            session.syncBrightness()
+        }
     }
 
     @ViewBuilder private var audioDelayButtons: some View {
@@ -195,28 +195,200 @@ struct PlaybackAdjustments: View {
             .buttonStyle(.bordered)
             .controlSize(.small)
             .lineLimit(1)
+            .disabled(session.audioDelayMs <= -5000)
             .frame(maxWidth: .infinity, minHeight: 44)
         Button("归零") { session.setAudioDelay(0) }
             .buttonStyle(.bordered)
             .controlSize(.small)
             .lineLimit(1)
             .disabled(session.audioDelayMs == 0)
-            .frame(minHeight: 44)
+            .frame(minWidth: 44, minHeight: 44)
         Button("+50 毫秒") { session.setAudioDelay(session.audioDelayMs + 50) }
             .buttonStyle(.bordered)
             .controlSize(.small)
             .lineLimit(1)
+            .disabled(session.audioDelayMs >= 5000)
             .frame(maxWidth: .infinity, minHeight: 44)
     }
 
     private var compactHeight: CGFloat {
         let base: CGFloat
         #if targetEnvironment(simulator)
-        base = 240
+        base = 330
         #else
-        base = 300
+        base = 390
         #endif
         return session.supportsAudioDelay ? base + 120 : base
+    }
+}
+
+private struct ABLoopControls: View {
+    let session: Session
+    @State private var tooShortHint = false
+
+    private var disabledBySleep: Bool {
+        session.engine == nil || session.sleepTimer == .endOfVideo
+    }
+
+    private var isWaitingForPointB: Bool {
+        if case .pointA = session.abLoop { return true }
+        return false
+    }
+
+    private var statusText: String {
+        switch session.abLoop {
+        case .off: return String(localized: "未设置")
+        case .pointA(let start): return "A: \(playbackTime(start))"
+        case .active(let range): return "\(playbackTime(range.lowerBound))–\(playbackTime(range.upperBound))"
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("A–B 循环")
+                    .font(.subheadline.weight(.medium))
+                Spacer()
+                Text(statusText)
+                    .font(.subheadline.monospacedDigit())
+                    .foregroundStyle(session.abLoop == .off ? Color.secondary : Color.accentColor)
+            }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    pointAButton(fixed: true)
+                    pointBButton(fixed: true)
+                    clearButton(fixed: true)
+                }
+                VStack(spacing: 8) {
+                    HStack(spacing: 8) {
+                        pointAButton(fixed: false)
+                        pointBButton(fixed: false)
+                    }
+                    clearButton(fixed: false)
+                }
+            }
+            if tooShortHint {
+                Text("A–B 区间至少 0.5 秒。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .onChange(of: session.abLoop) { _, _ in
+            tooShortHint = false
+        }
+    }
+
+    private func pointAButton(fixed: Bool) -> some View {
+        Button {
+            tooShortHint = false
+            session.setABPointA()
+        } label: {
+            Text("设 A")
+                .lineLimit(1)
+                .minimumScaleFactor(fixed ? 1.0 : 0.8)
+                .frame(maxWidth: .infinity, minWidth: 44, minHeight: 44)
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        .disabled(disabledBySleep)
+        .accessibilityLabel("设置 A 点")
+        .accessibilityIdentifier("abLoopSetA")
+    }
+
+    private func pointBButton(fixed: Bool) -> some View {
+        Button {
+            tooShortHint = !session.setABPointB()
+        } label: {
+            Text("设 B")
+                .lineLimit(1)
+                .minimumScaleFactor(fixed ? 1.0 : 0.8)
+                .frame(maxWidth: .infinity, minWidth: 44, minHeight: 44)
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        .disabled(disabledBySleep || !isWaitingForPointB)
+        .accessibilityLabel("设置 B 点")
+        .accessibilityIdentifier("abLoopSetB")
+    }
+
+    private func clearButton(fixed: Bool) -> some View {
+        Button {
+            tooShortHint = false
+            session.clearABLoop()
+        } label: {
+            Text("清除")
+                .lineLimit(1)
+                .minimumScaleFactor(fixed ? 1.0 : 0.8)
+                .frame(maxWidth: fixed ? nil : .infinity, minWidth: 44, minHeight: 44)
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        .disabled(session.abLoop == .off)
+        .accessibilityLabel("清除 A–B 循环")
+        .accessibilityIdentifier("abLoopClear")
+    }
+}
+
+private struct MediaInspector: View {
+    let session: Session
+    @State private var expanded = false
+
+    private var engineLabel: String {
+        session.engine is NativeEngine ? String(localized: "原生引擎") : String(localized: "兼容引擎")
+    }
+
+    private func audioSummary(_ details: MediaDetails) -> String? {
+        var parts: [String] = []
+        if let codec = details.audioCodec, !codec.isEmpty { parts.append(codec) }
+        if let channels = details.audioChannels, channels > 0 {
+            parts.append(PlaybackRules.channelLayoutLabel(channels))
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    var body: some View {
+        if let details = session.mediaDetails, let summary = session.mediaInfoSummary {
+            Divider().padding(.vertical, 2)
+            DisclosureGroup(isExpanded: $expanded) {
+                VStack(spacing: 8) {
+                    if details.width > 0 && details.height > 0 {
+                        LabeledContent("分辨率", value: "\(details.width)×\(details.height)")
+                    }
+                    if let fps = details.fps, fps > 0 {
+                        LabeledContent("帧率", value: "\(fps.formatted(.number.precision(.fractionLength(0...2)))) fps")
+                    }
+                    if let videoCodec = details.videoCodec, !videoCodec.isEmpty {
+                        LabeledContent("视频编码", value: videoCodec)
+                    }
+                    if let audio = audioSummary(details) {
+                        LabeledContent("音频", value: audio)
+                    }
+                    if let bytes = details.fileSizeBytes, bytes > 0 {
+                        LabeledContent("文件大小", value: ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))
+                    }
+                    LabeledContent("解码引擎", value: engineLabel)
+                }
+                .font(.footnote.monospacedDigit())
+                .padding(.top, 8)
+            } label: {
+                HStack {
+                    Text("媒体详情")
+                        .font(.subheadline.weight(.medium))
+                    Spacer()
+                    Text(summary)
+                        .font(.footnote.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+                .frame(minHeight: 44)
+            }
+            .accessibilityIdentifier("mediaInspector")
+        } else if let info = session.mediaInfoSummary {
+            Text(info)
+                .font(.footnote.monospacedDigit())
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .center)
+                .padding(.top, 4)
+        }
     }
 }
 

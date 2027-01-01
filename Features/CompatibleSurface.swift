@@ -2,15 +2,20 @@ import SwiftUI
 import UIKit
 import AVFoundation
 
-/// Attach recognizers directly to our own decoder host, never to an AVKit view
+/// Attach recognizers directly to our own video host, never to a system player view
 /// or a transparent hit target. Transport buttons and the slider are siblings.
 struct CompatibleSurface: UIViewRepresentable {
-    let engine: CompatibleEngine
+    let engine: any PlaybackEngine
     let session: Session
+    let active: [Cue]
+    let style: CaptionStyle
+    let order: LineOrder
+    let gesturesEnabled: Bool
+    let speedBoosted: Bool
     let immersive: Bool
     let panelOpen: Bool
     let locked: Bool
-    let controlsVisible: Bool
+    let isControlsVisible: () -> Bool
     let isJumpActive: Bool
     let jumpDirection: Int
     let tapped: (Bool) -> Void
@@ -21,7 +26,7 @@ struct CompatibleSurface: UIViewRepresentable {
     let adjusting: (Bool) -> Void
     let jumped: (Int) -> Void
     let centerToggled: (Bool) -> Void
-    let scrubbing: (Int?, Int) -> Void
+    let scrubbing: (Int?, Int, Bool) -> Void
     let fillToggled: (Bool) -> Void
     let leaveFullscreen: () -> Void
 
@@ -35,10 +40,15 @@ struct CompatibleSurface: UIViewRepresentable {
         private var brightnessStart = 0.5
         private var scrubStart = 0
         private var scrubTarget = 0
+        private var scrubCancelling = false
+        private var lastScrubChapterID: Int?
+        private let selectionFeedback = UISelectionFeedbackGenerator()
         private var pinchHandled = false
         private var tapMachine = CompatibleTapMachine()
         private var pendingSingleTap: Task<Void, Never>?
         private var armedActivity: Int?
+        private weak var activeTouch: UITouch?
+        private var passiveTouchStart: (point: CGPoint, timeMs: Int, drifted: Bool)?
         var boostedByGesture = false
 
         private lazy var longPress = UILongPressGestureRecognizer(target: self, action: #selector(handleLongPress(_:)))
@@ -48,6 +58,10 @@ struct CompatibleSurface: UIViewRepresentable {
         init(_ owner: CompatibleSurface) { self.owner = owner }
 
         private var nowMs: Int { Int((CACurrentMediaTime() * 1000).rounded()) }
+        var isCurrentEngine: Bool {
+            guard let current = owner.session.engine else { return false }
+            return ObjectIdentifier(current) == ObjectIdentifier(owner.engine)
+        }
 
         func install(on host: UIControl) {
             // Drive single- and double-tap directly from UIControl touch events using
@@ -84,18 +98,29 @@ struct CompatibleSurface: UIViewRepresentable {
             tapMachine.cancel()
         }
 
+        private func trackedTouch(in event: UIEvent, preferEnded: Bool = false) -> UITouch? {
+            if let activeTouch, event.allTouches?.contains(activeTouch) == true {
+                return activeTouch
+            }
+            if preferEnded {
+                return event.allTouches?.first(where: { $0.phase == .ended })
+            }
+            return event.allTouches?.first(where: { $0.phase != .ended && $0.phase != .cancelled })
+        }
+
         func updateGestures() {
+            let voiceOver = UIAccessibility.isVoiceOverRunning
             let interactive = !owner.locked && !owner.panelOpen
-            let enhanced = owner.session.prefs.gestures && interactive
+            let enhanced = owner.gesturesEnabled && interactive && !voiceOver
             longPress.isEnabled = enhanced
-            pan.isEnabled = interactive && (owner.session.prefs.gestures || owner.immersive)
+            pan.isEnabled = interactive && !voiceOver && (owner.gesturesEnabled || owner.immersive)
             pinch.isEnabled = enhanced
-            if !interactive {
+            if !interactive || voiceOver {
                 cancelTap()
                 cancelPan()
                 if boostedByGesture {
                     boostedByGesture = false
-                    if owner.session.engine === owner.engine {
+                    if isCurrentEngine {
                         owner.session.endSpeedBoost()
                     }
                 }
@@ -104,16 +129,31 @@ struct CompatibleSurface: UIViewRepresentable {
 
         @objc private func handleTouchDown(_ sender: UIControl, forEvent event: UIEvent) {
             guard !owner.session.isSpeedBoosted else {
+                activeTouch = nil
+                passiveTouchStart = nil
                 cancelTap()
                 return
             }
-            guard !owner.locked, !owner.panelOpen else { return }
             let activeTouches = event.allTouches?.filter { $0.phase != .ended && $0.phase != .cancelled } ?? []
-            guard activeTouches.count <= 1, let touch = activeTouches.first ?? event.allTouches?.first else {
+            guard activeTouches.count == 1, let touch = activeTouches.first else {
+                activeTouch = nil
+                passiveTouchStart = nil
                 cancelTap()
                 return
             }
+            activeTouch = touch
             let point = touch.location(in: sender)
+            if owner.locked || owner.panelOpen {
+                passiveTouchStart = (point, nowMs, false)
+                cancelTap()
+                return
+            }
+            passiveTouchStart = nil
+            guard owner.session.phase != .loading else {
+                activeTouch = nil
+                cancelTap()
+                return
+            }
             let previousArmed = armedActivity
             switch tapMachine.touchDown(x: Double(point.x), y: Double(point.y), at: nowMs) {
             case .none:
@@ -123,7 +163,7 @@ struct CompatibleSurface: UIViewRepresentable {
             case let .commitExpiredSingleTap(targetVisible):
                 cancelPendingTimer()
                 if previousArmed == nil || owner.activitySnapshot() == previousArmed,
-                   owner.session.engine === owner.engine {
+                   isCurrentEngine {
                     owner.tapped(targetVisible)
                 }
             }
@@ -133,42 +173,65 @@ struct CompatibleSurface: UIViewRepresentable {
         }
 
         @objc private func handleTouchDrag(_ sender: UIControl, forEvent event: UIEvent) {
-            guard let touch = event.allTouches?.first else { return }
+            guard let touch = trackedTouch(in: event) else { return }
             let point = touch.location(in: sender)
+            if owner.locked || owner.panelOpen {
+                if var start = passiveTouchStart, !start.drifted,
+                   hypot(Double(point.x - start.point.x), Double(point.y - start.point.y)) > CompatibleTapMachine.maxTapDrift {
+                    start.drifted = true
+                    passiveTouchStart = start
+                }
+                return
+            }
             tapMachine.touchMoved(x: Double(point.x), y: Double(point.y))
         }
 
         @objc private func handleTouchCancel(_ sender: UIControl) {
+            activeTouch = nil
+            passiveTouchStart = nil
             cancelTap()
         }
 
         @objc private func handleTouchUp(_ sender: UIControl, forEvent event: UIEvent) {
+            defer {
+                activeTouch = nil
+                passiveTouchStart = nil
+            }
             guard !owner.session.isSpeedBoosted else {
                 cancelTap()
                 return
             }
-            if owner.panelOpen {
-                cancelTap()
-                owner.tappedWhilePanelOpen()
-                return
-            }
-            if owner.locked {
-                cancelTap()
-                owner.tappedWhileLocked()
-                return
-            }
-            guard let touch = event.allTouches?.first else {
+            guard let touch = trackedTouch(in: event, preferEnded: true) else {
                 cancelTap()
                 return
             }
             let point = touch.location(in: sender)
+            if owner.panelOpen || owner.locked {
+                cancelTap()
+                guard let start = passiveTouchStart, !start.drifted else { return }
+                let elapsed = nowMs - start.timeMs
+                let drift = hypot(Double(point.x - start.point.x), Double(point.y - start.point.y))
+                guard elapsed >= 0, elapsed <= CompatibleTapMachine.maxTapDurationMs,
+                      drift <= CompatibleTapMachine.maxTapDrift else { return }
+                if owner.panelOpen {
+                    owner.tappedWhilePanelOpen()
+                } else {
+                    owner.tappedWhileLocked()
+                }
+                return
+            }
+            guard owner.session.phase != .loading else {
+                cancelTap()
+                return
+            }
+            let enhanced = owner.gesturesEnabled && !UIAccessibility.isVoiceOverRunning
             let action = tapMachine.touchUp(
                 x: Double(point.x),
                 y: Double(point.y),
                 width: Double(sender.bounds.width),
                 at: nowMs,
-                enhanced: owner.session.prefs.gestures,
-                controlsVisible: owner.controlsVisible,
+                enhanced: enhanced,
+                controlsVisible: owner.isControlsVisible(),
                 isJumpActive: owner.isJumpActive,
                 jumpDirection: owner.jumpDirection
             )
@@ -188,8 +251,9 @@ struct CompatibleSurface: UIViewRepresentable {
                         do { try await Task.sleep(for: .milliseconds(sleepMs)) } catch { return }
                         guard let self, !Task.isCancelled else { return }
                         guard !self.owner.locked, !self.owner.panelOpen,
+                              self.owner.session.phase != .loading,
                               !self.owner.session.isSpeedBoosted,
-                              self.owner.session.engine === self.owner.engine,
+                              self.isCurrentEngine,
                               self.owner.activitySnapshot() == expectedActivity else {
                             self.cancelTap()
                             return
@@ -228,6 +292,7 @@ struct CompatibleSurface: UIViewRepresentable {
         }
 
         private func performSkip(forward: Bool) {
+            guard owner.session.phase != .loading, owner.session.duration > 0 else { return }
             let ms = forward ? owner.session.skipIntervalMs : -owner.session.skipIntervalMs
             owner.session.seek(owner.session.position + ms)
             owner.jumped(ms / 1000)
@@ -239,8 +304,9 @@ struct CompatibleSurface: UIViewRepresentable {
             switch gesture.state {
             case .began:
                 cancelTap()
-                guard !owner.locked, !owner.panelOpen, owner.session.playing,
-                      owner.session.engine === owner.engine else { return }
+                guard !owner.locked, !owner.panelOpen, !UIAccessibility.isVoiceOverRunning,
+                      owner.session.playing, owner.session.canBoostSpeed,
+                      isCurrentEngine else { return }
                 owner.session.beginSpeedBoost()
                 if owner.session.isSpeedBoosted {
                     boostedByGesture = true
@@ -249,7 +315,7 @@ struct CompatibleSurface: UIViewRepresentable {
             case .ended, .cancelled, .failed:
                 guard boostedByGesture else { return }
                 boostedByGesture = false
-                if owner.session.engine === owner.engine {
+                if isCurrentEngine {
                     owner.session.endSpeedBoost()
                 }
             default:
@@ -258,34 +324,39 @@ struct CompatibleSurface: UIViewRepresentable {
         }
 
         func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
-            guard let host = gesture.view else { return true }
+            guard !UIAccessibility.isVoiceOverRunning, let host = gesture.view else { return false }
             if gesture === longPress {
-                return !owner.locked && !owner.panelOpen && owner.session.prefs.gestures
-                    && owner.session.playing && gesture.numberOfTouches == 1
+                return !owner.locked && !owner.panelOpen && owner.gesturesEnabled
+                    && owner.session.playing && owner.session.canBoostSpeed
+                    && gesture.numberOfTouches == 1
             }
             if gesture === pinch {
-                return !owner.locked && !owner.panelOpen && !owner.session.isSpeedBoosted && owner.session.prefs.gestures
+                return !owner.locked && !owner.panelOpen && owner.session.phase != .loading
+                    && !owner.session.isSpeedBoosted && owner.gesturesEnabled
             }
             guard gesture === pan else { return true }
             pendingPanMode = nil
-            guard !owner.locked, !owner.panelOpen, !owner.session.isSpeedBoosted else { return false }
+            guard !owner.locked, !owner.panelOpen, owner.session.phase != .loading,
+                  !owner.session.isSpeedBoosted else { return false }
             let location = pan.location(in: host)
             let velocity = pan.velocity(in: host)
-            // Keep iOS interactive back-swipe zone clear on the leading edge.
-            guard location.x > 36 else { return false }
+            // Keep iOS interactive back-swipe and landscape Dynamic Island edges clear.
+            let leadingGuard = max(36, host.safeAreaInsets.left + 8)
+            guard location.x > leadingGuard else { return false }
             let absX = abs(velocity.x)
             let absY = abs(velocity.y)
             if absX > absY * 1.25 {
-                guard owner.session.prefs.gestures && owner.session.duration > 0 else { return false }
+                guard owner.gesturesEnabled && owner.session.duration > 0 else { return false }
                 pendingPanMode = .scrub
                 return true
             }
             if absY > absX * 1.25 {
-                if owner.session.prefs.gestures && location.x < host.bounds.midX {
+                if owner.gesturesEnabled && location.x < host.bounds.midX {
                     pendingPanMode = .brightness
                     return true
                 }
-                if owner.immersive && velocity.y > 0 && location.x >= host.bounds.midX {
+                let topGuard = max(44, host.safeAreaInsets.top + 20)
+                if owner.immersive && velocity.y > 0 && location.x >= host.bounds.midX && location.y > topGuard {
                     pendingPanMode = .dismiss
                     return true
                 }
@@ -302,6 +373,7 @@ struct CompatibleSurface: UIViewRepresentable {
             switch gesture.state {
             case .began:
                 cancelTap()
+                gesture.setTranslation(.zero, in: host)
                 let mode = pendingPanMode
                 pendingPanMode = nil
                 switch mode {
@@ -309,7 +381,10 @@ struct CompatibleSurface: UIViewRepresentable {
                     panMode = .scrub
                     scrubStart = owner.session.position
                     scrubTarget = scrubStart
-                    owner.scrubbing(scrubTarget, 0)
+                    scrubCancelling = false
+                    lastScrubChapterID = owner.session.chapter(at: scrubStart)?.id
+                    selectionFeedback.prepare()
+                    owner.scrubbing(scrubTarget, 0, false)
                 case .brightness:
                     panMode = .brightness
                     owner.session.syncBrightness()
@@ -325,23 +400,40 @@ struct CompatibleSurface: UIViewRepresentable {
                 case .brightness:
                     owner.session.changeBrightness(brightnessStart - Double(translation.y) / 240)
                 case .scrub:
+                    let cancelling = PlaybackRules.shouldCancelHorizontalScrub(
+                        translationX: Double(translation.x),
+                        translationY: Double(translation.y)
+                    )
+                    if cancelling != scrubCancelling {
+                        scrubCancelling = cancelling
+                        if cancelling { selectionFeedback.selectionChanged() }
+                    }
                     let delta = PlaybackRules.horizontalSeekDelta(
                         translationX: Double(translation.x),
                         width: Double(host.bounds.width),
                         duration: owner.session.duration
                     )
                     scrubTarget = PlaybackRules.seek(scrubStart + delta, duration: owner.session.duration)
-                    owner.scrubbing(scrubTarget, scrubTarget - scrubStart)
+                    let chapterID = owner.session.chapter(at: scrubTarget)?.id
+                    if !cancelling && chapterID != lastScrubChapterID {
+                        lastScrubChapterID = chapterID
+                        if owner.session.chapters.count >= 2 { selectionFeedback.selectionChanged() }
+                    }
+                    owner.scrubbing(scrubTarget, scrubTarget - scrubStart, cancelling)
                 case .dismiss, nil:
                     break
                 }
             case .ended:
                 switch panMode {
                 case .scrub:
-                    if abs(scrubTarget - scrubStart) >= 500 {
+                    let duration = owner.session.duration
+                    let hitBoundary = scrubTarget == 0 || (duration > 0 && scrubTarget == duration)
+                    if !scrubCancelling && (hitBoundary || abs(scrubTarget - scrubStart) >= 500) {
                         owner.session.seek(scrubTarget)
                     }
-                    owner.scrubbing(nil, 0)
+                    scrubCancelling = false
+                    lastScrubChapterID = nil
+                    owner.scrubbing(nil, 0, false)
                 case .brightness:
                     owner.adjusting(false)
                 case .dismiss:
@@ -359,15 +451,20 @@ struct CompatibleSurface: UIViewRepresentable {
             }
         }
 
-        func cancelPan() {
+        func cancelPan(notify: Bool = true) {
             pendingPanMode = nil
-            if panMode == .brightness { owner.adjusting(false) }
-            if panMode == .scrub { owner.scrubbing(nil, 0) }
+            let previous = panMode
             panMode = nil
+            scrubCancelling = false
+            lastScrubChapterID = nil
+            guard notify else { return }
+            if previous == .brightness { owner.adjusting(false) }
+            if previous == .scrub { owner.scrubbing(nil, 0, false) }
         }
 
         @objc private func handlePinch(_ gesture: UIPinchGestureRecognizer) {
-            guard !owner.locked, !owner.panelOpen, !owner.session.isSpeedBoosted else {
+            guard !owner.locked, !owner.panelOpen, !UIAccessibility.isVoiceOverRunning,
+                  !owner.session.isSpeedBoosted else {
                 pinchHandled = false
                 return
             }
@@ -421,6 +518,7 @@ struct CompatibleSurface: UIViewRepresentable {
             view.isUserInteractionEnabled = false
             host.addSubview(view)
         }
+        captions.update(active, style, order)
         context.coordinator.install(on: host)
         return host
     }
@@ -428,17 +526,21 @@ struct CompatibleSurface: UIViewRepresentable {
     func updateUIView(_ host: UIView, context: Context) {
         let coordinator = context.coordinator
         coordinator.owner = self
-        if !session.isSpeedBoosted { coordinator.boostedByGesture = false }
+        if !speedBoosted { coordinator.boostedByGesture = false }
         coordinator.updateGestures()
-        coordinator.captions.update(session.active, session.prefs.style, session.entry?.order ?? .automatic)
+        coordinator.captions.update(active, style, order)
     }
 
     static func dismantleUIView(_ host: UIView, coordinator: Coordinator) {
         coordinator.cancelTap()
-        coordinator.cancelPan()
+        coordinator.cancelPan(notify: false)
+        if coordinator.owner.engine.surface.superview === host {
+            coordinator.owner.engine.onGeometryChange = nil
+            coordinator.owner.engine.surface.removeFromSuperview()
+        }
         if coordinator.boostedByGesture {
             coordinator.boostedByGesture = false
-            if coordinator.owner.session.engine === coordinator.owner.engine {
+            if coordinator.isCurrentEngine {
                 coordinator.owner.session.endSpeedBoost()
             }
         }

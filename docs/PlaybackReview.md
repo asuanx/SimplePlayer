@@ -2,7 +2,7 @@
 
 [截图来源 f079d12](https://github.com/asuanx/SimplePlayer/actions/runs/52658046850) · [核心测试、UI 测试和无签名 Release](Evidence/52658046850/xcode.log) · [小屏检查](Evidence/52658046850/display.log)
 
-除标注的旧版对照外，本页截图来自该轮通过的界面用例。其后修复了兼容引擎暂停定位时进度退回旧时间的问题，画面布局不变。[最终回归](https://github.com/asuanx/SimplePlayer/actions/runs/52666304631) 全部通过。见 [AVI 五步定位原图与测试结果](Acceptance.md#最终回归)。
+除标注的旧版对照外，本页截图来自该轮（统一播放界面前的历史基线，当时主引擎仍使用 `AVKit` / `AVPlayerViewController`）通过的界面用例；当前已停用 `AVPlayerViewController` 并将两条解码路径统一至 `AVPlayerLayer` + 同一套沉浸控制区，最新验收与待复测项见 [验收记录](Acceptance.md)。其后修复了兼容引擎暂停定位时进度退回旧时间的问题，[历史云端回归](https://github.com/asuanx/SimplePlayer/actions/runs/52666304631) 全部通过，见 [AVI 五步定位原图与测试结果](Acceptance.md#历史云端回归)。
 
 以下图片由 XCUITest 从正在运行的 iPhone 模拟器截取。链接保留原始 PNG，页面中只缩小显示。设备为 iPhone 17 和 iPhone SE 第三代模拟器，系统版本为 iOS 27.2。实机外观会随 iOS 版本、机型、显示设置和视频比例变化。
 
@@ -24,19 +24,19 @@
 |:---:|:---:|:---:|
 |<img alt="适应" width="250" src="Evidence/52658046850/wide.png">|<img alt="填充" width="250" src="Evidence/52658046850/fill.png">|<img alt="竖片" width="250" src="Evidence/52658046850/portrait.png">|
 
-|原生播放控制|兼容播放控制|播放调节|
+|历史原生控制（统一前 AVKit）|兼容播放控制|播放调节|
 |:---:|:---:|:---:|
-|<img alt="AVKit" width="250" src="Evidence/52658046850/native-controls.png">|<img alt="兼容引擎" width="250" src="Evidence/52658046850/compat-controls.png">|<img alt="播放调节" width="250" src="Evidence/52658046850/adjustments.png">|
+|<img alt="统一前 AVKit 历史截图" width="250" src="Evidence/52658046850/native-controls.png">|<img alt="兼容引擎" width="250" src="Evidence/52658046850/compat-controls.png">|<img alt="播放调节" width="250" src="Evidence/52658046850/adjustments.png">|
 
 模拟器没有物理音量滑块。iPhone 设备分支在调节面板内使用系统 MPVolumeView，实机音量、亮度和耳机中断仍待验证。
 
 ## 全屏
 
-原生引擎的进入和退出由系统处理。兼容播放用右下角按钮进入全屏。播放期间控件自动收起，轻点可重新显示并退出。
+以下前两张为统一播放界面前的历史截屏（当时主引擎由系统 `AVKit` 处理全屏）；当前版本中两条解码路径已统一采用右下角按钮进入沉浸式全屏（与下方 MKV 交互一致），播放期间控件自动收起，轻点可重新显示顶栏、进度条与退出按钮。
 
-![AVKit 横屏全屏](Evidence/52658046850/native-fullscreen.png)
+![统一前 AVKit 横屏全屏（历史截图）](Evidence/52658046850/native-fullscreen.png)
 
-![AVKit 点按后显示系统控制](Evidence/52658046850/native-full-controls.png)
+![统一前 AVKit 点按后显示系统控制（历史截图）](Evidence/52658046850/native-full-controls.png)
 
 ![MKV 控件自动收起](Evidence/52658046850/compat-clean.png)
 

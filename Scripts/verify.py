@@ -57,7 +57,14 @@ assert Path("SimplePlayer.md").read_bytes() == Path("docs/Requirements.md").read
 for doc in ["AGENTS.md", "docs/Acceptance.md", "docs/Build.md", "docs/Design.md", "docs/Architecture.md"]:
     assert Path(doc).stat().st_size > 500
 info = plistlib.loads(Path("App/Info.plist").read_bytes())
-assert len(info["UTImportedTypeDeclarations"]) == 6
+utis = info["UTImportedTypeDeclarations"]
+expected_utis = {
+    "org.matroska.srt", "org.aegisub.ass", "org.aegisub.ssa", "org.w3.webvtt",
+    "org.matroska.mkv", "public.avi", "org.webmproject.webm",
+    "com.adobe.flash-video", "org.bluray.m2ts", "com.microsoft.windows-media-wmv",
+}
+assert len(utis) == 10 and {u["UTTypeIdentifier"] for u in utis} == expected_utis
+assert all(u["UTTypeConformsTo"] and u["UTTypeTagSpecification"]["public.filename-extension"] for u in utis)
 assert info["NSFaceIDUsageDescription"] and len(info["UISupportedInterfaceOrientations"]) == 3
 assert not plistlib.loads(Path("Resources/PrivacyInfo.xcprivacy").read_bytes())["NSPrivacyTracking"]
 png = Path("Resources/Assets.xcassets/AppIcon.appiconset/Icon.png").read_bytes()
@@ -91,11 +98,130 @@ for name, expected in [
         fixtures.extractall("Tests/Generated")
 assert hashlib.sha256(Path("Tests/Art/FirstLight.png").read_bytes()).hexdigest() == \
     "567b7ab06eb5087b081f035e10f0a98c68e38e84795c49d6f4d21e68264a67d4"
+BANNED_SYMBOLS = re.compile(
+    r"\b(URLSession|WKWebView|NSLog|print|AVSystemController|AVKit|AVPlayerViewController|NativeSurface)\b"
+)
+EMPTY_BUTTON = re.compile(
+    r"\bButton\b(?:\s*\((?:[^()]|\([^()]*\))*\))?\s*\{\s*\}|\bButton\s*\([^)]*\baction\s*:\s*\{\s*\}"
+)
+
+
+def strip_swift_comments(code: str) -> str:
+    """Strip Swift // and nested /* */ comments while preserving string literals and interpolations."""
+    out: list[str] = []
+    n = len(code)
+
+    def scan_code(i: int, stop_paren: bool) -> int:
+        paren_depth = 1 if stop_paren else 0
+        while i < n:
+            ch = code[i]
+            if stop_paren:
+                if ch == "(":
+                    paren_depth += 1
+                    out.append(ch)
+                    i += 1
+                    continue
+                if ch == ")":
+                    paren_depth -= 1
+                    out.append(ch)
+                    i += 1
+                    if paren_depth == 0:
+                        return i
+                    continue
+            if ch == "#" or ch == '"':
+                j = i
+                while j < n and code[j] == "#":
+                    j += 1
+                hashes = j - i
+                if j < n and code[j] == '"':
+                    multiline = code[j:j + 3] == '"""'
+                    delim = '"""' if multiline else '"'
+                    end_seq = delim + "#" * hashes
+                    esc_prefix = "\\" + "#" * hashes
+                    interp_seq = esc_prefix + "("
+                    k = j + len(delim)
+                    out.append(code[i:k])
+                    while k < n:
+                        if code.startswith(interp_seq, k):
+                            out.append(interp_seq)
+                            k = scan_code(k + len(interp_seq), stop_paren=True)
+                            continue
+                        if code.startswith(esc_prefix, k) and k + len(esc_prefix) < n:
+                            out.append(code[k:k + len(esc_prefix) + 1])
+                            k += len(esc_prefix) + 1
+                            continue
+                        if code.startswith(end_seq, k):
+                            out.append(end_seq)
+                            k += len(end_seq)
+                            break
+                        out.append(code[k])
+                        k += 1
+                    i = k
+                    continue
+            if ch == "/" and i + 1 < n:
+                nxt = code[i + 1]
+                if nxt == "/":
+                    i += 2
+                    while i < n and code[i] != "\n":
+                        i += 1
+                    continue
+                if nxt == "*":
+                    i += 2
+                    depth = 1
+                    out.append(" ")
+                    while i < n and depth > 0:
+                        if code[i:i + 2] == "/*":
+                            depth += 1
+                            i += 2
+                        elif code[i:i + 2] == "*/":
+                            depth -= 1
+                            i += 2
+                        else:
+                            if code[i] == "\n":
+                                out.append("\n")
+                            i += 1
+                    continue
+            out.append(ch)
+            i += 1
+        return i
+
+    scan_code(0, stop_paren=False)
+    return "".join(out)
+
+
+def check_swift_source(code: str, label) -> None:
+    stripped = strip_swift_comments(code)
+    banned = BANNED_SYMBOLS.search(stripped)
+    assert not banned, f"Banned symbol {banned.group(0)!r} in {label}"
+    empty = EMPTY_BUTTON.search(stripped)
+    assert not empty, f"Empty button action {empty.group(0)!r} in {label}"
+
+
+for bad_sample in (
+    "import AVKit\n",
+    "let vc = AVPlayerViewController()\n",
+    "struct NativeSurface: View {}\n",
+    "Button(\"Tap\") { }\n",
+    "Button {\n    // placeholder\n} label: {\n    Text(\"Tap\")\n}\n",
+    "Button(role: .destructive) {\n} label: { Text(\"Del\") }\n",
+    "Button(action: {\n}) { Text(\"Tap\") }\n",
+):
+    try:
+        check_swift_source(bad_sample, "<selftest>")
+        raise AssertionError(f"Static check failed to reject: {bad_sample!r}")
+    except AssertionError as exc:
+        if str(exc).startswith("Static check failed"):
+            raise
+check_swift_source(
+    '/// never use AVKit or AVPlayerViewController here\n'
+    '/* nested /* NativeSurface */ comment */\n'
+    'Button {\n    action("\\(name ?? "")")\n} label: {\n    Text("OK")\n}\n',
+    "<selftest-ok>",
+)
+
 for base in ["App","Storage","Subtitles","Playback","Features"]:
     for file in Path(base).rglob("*.swift"):
-        code = file.read_text(encoding="utf8")
-        assert not re.search(r"\b(URLSession|WKWebView|NSLog|print|AVSystemController)\b", code), file
-        assert not re.search(r"Button\([^)]*\)\s*\{\s*\}", code), file
+        check_swift_source(file.read_text(encoding="utf8"), file)
 with tempfile.TemporaryDirectory() as temp:
     folder = Path(temp)
     sample = folder / "fixture.ipa"

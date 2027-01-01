@@ -1,9 +1,9 @@
 import SwiftUI
 import UIKit
 
-/// Only the decoder without AVKit needs a transport of its own.
+/// Unified system-composed player transport shared by native and compatible decoders.
 struct CompatiblePlayer<CaptionsMenu: View, PlaybackMenu: View>: View {
-    let engine: CompatibleEngine
+    let engine: any PlaybackEngine
     let session: Session
     let immersive: Bool
     let panelOpen: Bool
@@ -12,8 +12,9 @@ struct CompatiblePlayer<CaptionsMenu: View, PlaybackMenu: View>: View {
     let onBack: () -> Void
     let onToggleFullscreen: () -> Void
     let onDismissPanel: () -> Void
-    @ViewBuilder let captionsMenu: () -> CaptionsMenu
-    @ViewBuilder let playbackMenu: () -> PlaybackMenu
+    let onOpenChapters: () -> Void
+    @ViewBuilder let captionsMenu: (@escaping () -> Void) -> CaptionsMenu
+    @ViewBuilder let playbackMenu: (@escaping () -> Void) -> PlaybackMenu
 
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @Environment(\.accessibilitySwitchControlEnabled) private var switchControl
@@ -30,6 +31,9 @@ struct CompatiblePlayer<CaptionsMenu: View, PlaybackMenu: View>: View {
     @State private var centerFlashPlaying = false
     @State private var scrubTarget: Int?
     @State private var scrubDelta = 0
+    @State private var scrubCancelling = false
+    @State private var sliderScrubTarget: Int?
+    @State private var sliderScrubStart = 0
     @State private var fillToast: String?
     @State private var fillToastToken = 0
     @State private var menuGrace = false
@@ -58,8 +62,15 @@ struct CompatiblePlayer<CaptionsMenu: View, PlaybackMenu: View>: View {
 
     // Do NOT keep controls permanently pinned while paused; tapping hides them
     // immediately and idle playback or pause auto-hides after 4 seconds.
-    private var keepsControls: Bool { voiceOver || switchControl || dragging }
+    // Keep controls visible when playback has ended so replay and back stay reachable.
+    private var keepsControls: Bool { voiceOver || switchControl || dragging || session.phase == .ended }
     private var showsControls: Bool { !locked && !panelOpen && (transportState.visible || keepsControls) }
+    private var activeScrubTarget: Int? { scrubTarget ?? sliderScrubTarget }
+    private var activeScrubDelta: Int {
+        if scrubTarget != nil { return scrubDelta }
+        guard let target = sliderScrubTarget else { return 0 }
+        return target - sliderScrubStart
+    }
     private var motion: Animation? { reduceMotion ? nil : .easeOut(duration: 0.18) }
     private var tapMotion: Animation? { reduceMotion ? nil : .easeOut(duration: 0.12) }
 
@@ -67,13 +78,13 @@ struct CompatiblePlayer<CaptionsMenu: View, PlaybackMenu: View>: View {
         GeometryReader { geometry in
             let compact = geometry.size.width > geometry.size.height
             ZStack {
-                CompatibleSurface(
+                PlayerSurfaceHost(
                     engine: engine,
                     session: session,
                     immersive: immersive,
                     panelOpen: panelOpen,
                     locked: locked,
-                    controlsVisible: transportState.visible,
+                    isControlsVisible: { transportState.visible },
                     isJumpActive: jumpDelta != 0,
                     jumpDirection: jumpDelta,
                     tapped: { targetVisible in
@@ -98,12 +109,14 @@ struct CompatiblePlayer<CaptionsMenu: View, PlaybackMenu: View>: View {
                         centerFlashPlaying = playingAfterToggle
                         centerFlashToken += 1
                     },
-                    scrubbing: { target, delta in
+                    scrubbing: { target, delta, cancelling in
                         guard let target else {
                             if scrubTarget != nil { scrubTarget = nil }
                             if scrubDelta != 0 { scrubDelta = 0 }
+                            if scrubCancelling { scrubCancelling = false }
                             return
                         }
+                        if scrubCancelling != cancelling { scrubCancelling = cancelling }
                         let newDeltaSec = Int((Double(delta) / 1000).rounded())
                         let oldDeltaSec = Int((Double(scrubDelta) / 1000).rounded())
                         if scrubTarget == nil || (target / 1000) != ((scrubTarget ?? -1000) / 1000) || newDeltaSec != oldDeltaSec {
@@ -137,18 +150,32 @@ struct CompatiblePlayer<CaptionsMenu: View, PlaybackMenu: View>: View {
                         .frame(maxHeight: .infinity, alignment: .top)
                         .transition(.opacity)
                     }
-                    if !adjusting && scrubTarget == nil {
+                    if !adjusting && activeScrubTarget == nil && jumpDelta == 0 {
                         transport
                             .offset(y: compact ? -14 : 0)
                             .transition(.opacity)
                     }
-                    CompatibleProgress(
-                        session: session,
-                        dragging: $dragging,
-                        immersive: immersive,
-                        onToggleFullscreen: onToggleFullscreen,
-                        activity: touch
-                    )
+                    VStack(spacing: 4) {
+                        if !adjusting && activeScrubTarget == nil {
+                            StatusPillStrip(
+                                session: session,
+                                onOpenChapters: {
+                                    touch()
+                                    onOpenChapters()
+                                },
+                                onActivity: touch
+                            )
+                        }
+                        CompatibleProgress(
+                            session: session,
+                            dragging: $dragging,
+                            scrubTarget: $sliderScrubTarget,
+                            scrubStart: $sliderScrubStart,
+                            immersive: immersive,
+                            onToggleFullscreen: onToggleFullscreen,
+                            activity: touch
+                        )
+                    }
                     .frame(maxHeight: .infinity, alignment: .bottom)
                     .transition(.opacity)
                 }
@@ -168,6 +195,36 @@ struct CompatiblePlayer<CaptionsMenu: View, PlaybackMenu: View>: View {
         .onChange(of: keepsControls) { _, keep in
             if keep { touch() }
         }
+        .onChange(of: session.phase) { _, phase in
+            if phase == .ended {
+                menuGrace = false
+                locked = false
+                showLockHint = false
+                dragging = false
+                sliderScrubTarget = nil
+                sliderScrubStart = 0
+                withAnimation(motion) {
+                    transportState.reveal()
+                }
+            } else if phase == .loading {
+                dragging = false
+                sliderScrubTarget = nil
+                sliderScrubStart = 0
+            }
+        }
+        .onChange(of: locked) { _, isLocked in
+            if isLocked {
+                dragging = false
+                sliderScrubTarget = nil
+                sliderScrubStart = 0
+                ScreenOrientation.lockCurrentOrientation()
+            } else {
+                ScreenOrientation.unlockOrientation()
+            }
+        }
+        .onDisappear {
+            if locked { ScreenOrientation.unlockOrientation() }
+        }
         .onChange(of: immersive) { _, active in
             if !active {
                 menuGrace = false
@@ -180,6 +237,9 @@ struct CompatiblePlayer<CaptionsMenu: View, PlaybackMenu: View>: View {
                 menuGrace = false
                 locked = false
                 showLockHint = false
+                dragging = false
+                sliderScrubTarget = nil
+                sliderScrubStart = 0
             }
         }
         .onChange(of: voiceOver) { _, enabled in
@@ -271,12 +331,12 @@ struct CompatiblePlayer<CaptionsMenu: View, PlaybackMenu: View>: View {
                 }
                 .accessibilityLabel("播放速度")
                 .accessibilityValue(speedLabel(session.rate))
-                captionsMenu()
+                captionsMenu(touch)
                     .labelStyle(.iconOnly)
                     .font(.body.weight(.semibold))
                     .frame(minWidth: 44, minHeight: 44)
                     .contentShape(Rectangle())
-                playbackMenu()
+                playbackMenu(touch)
                     .labelStyle(.iconOnly)
                     .font(.body.weight(.semibold))
                     .frame(minWidth: 44, minHeight: 44)
@@ -377,10 +437,18 @@ struct CompatiblePlayer<CaptionsMenu: View, PlaybackMenu: View>: View {
                 .allowsHitTesting(false)
             }
 
-            if let target = scrubTarget {
-                let deltaSeconds = Int((Double(scrubDelta) / 1000).rounded())
+            if let target = activeScrubTarget {
+                let deltaSeconds = Int((Double(activeScrubDelta) / 1000).rounded())
                 let sign = deltaSeconds >= 0 ? "+" : ""
+                let cancelling = scrubTarget != nil && scrubCancelling
+                let targetChapter = session.chapters.count >= 2 ? session.chapter(at: target) : nil
                 VStack(spacing: 4) {
+                    if cancelling {
+                        Label("松手取消跳转", systemImage: "xmark.circle")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.orange)
+                            .lineLimit(1)
+                    }
                     Text("\(playbackTime(target)) / \(playbackTime(session.duration))")
                         .font(.headline.monospacedDigit())
                         .lineLimit(1)
@@ -389,6 +457,14 @@ struct CompatiblePlayer<CaptionsMenu: View, PlaybackMenu: View>: View {
                         .font(.subheadline.monospacedDigit())
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
+                    if let targetChapter {
+                        Text(targetChapter.title)
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.white.opacity(0.85))
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                            .frame(maxWidth: 220)
+                    }
                 }
                 .padding(.horizontal, 18)
                 .padding(.vertical, 12)
@@ -435,11 +511,14 @@ struct CompatiblePlayer<CaptionsMenu: View, PlaybackMenu: View>: View {
     }
 
     @ViewBuilder private var playButton: some View {
+        let ended = session.phase == .ended
+        let label: LocalizedStringKey = ended ? "重新播放" : (session.playing ? "暂停" : "播放")
+        let symbol = ended ? "arrow.counterclockwise" : (session.playing ? "pause.fill" : "play.fill")
         let button = Button {
             session.toggle()
             touch()
         } label: {
-            Label(session.playing ? "暂停" : "播放", systemImage: session.playing ? "pause.fill" : "play.fill")
+            Label(label, systemImage: symbol)
                 .labelStyle(.iconOnly)
                 .font(.title)
                 .frame(width: 48, height: 48)
@@ -465,6 +544,181 @@ struct CompatiblePlayer<CaptionsMenu: View, PlaybackMenu: View>: View {
         withAnimation(tapMotion) {
             transportState.reveal()
         }
+    }
+}
+
+/// Isolate caption, style, and gesture observation so updates push directly
+/// into `CompatibleSurface` without invalidating the transport bars or drawer.
+private struct PlayerSurfaceHost: View {
+    let engine: any PlaybackEngine
+    let session: Session
+    let immersive: Bool
+    let panelOpen: Bool
+    let locked: Bool
+    let isControlsVisible: () -> Bool
+    let isJumpActive: Bool
+    let jumpDirection: Int
+    let tapped: (Bool) -> Void
+    let tappedWhileLocked: () -> Void
+    let tappedWhilePanelOpen: () -> Void
+    let activitySnapshot: () -> Int
+    let bumpIfVisible: () -> Void
+    let adjusting: (Bool) -> Void
+    let jumped: (Int) -> Void
+    let centerToggled: (Bool) -> Void
+    let scrubbing: (Int?, Int, Bool) -> Void
+    let fillToggled: (Bool) -> Void
+    let leaveFullscreen: () -> Void
+
+    var body: some View {
+        CompatibleSurface(
+            engine: engine,
+            session: session,
+            active: session.active,
+            style: session.prefs.style,
+            order: session.entry?.order ?? .automatic,
+            gesturesEnabled: session.prefs.gestures,
+            speedBoosted: session.isSpeedBoosted,
+            immersive: immersive,
+            panelOpen: panelOpen,
+            locked: locked,
+            isControlsVisible: isControlsVisible,
+            isJumpActive: isJumpActive,
+            jumpDirection: jumpDirection,
+            tapped: tapped,
+            tappedWhileLocked: tappedWhileLocked,
+            tappedWhilePanelOpen: tappedWhilePanelOpen,
+            activitySnapshot: activitySnapshot,
+            bumpIfVisible: bumpIfVisible,
+            adjusting: adjusting,
+            jumped: jumped,
+            centerToggled: centerToggled,
+            scrubbing: scrubbing,
+            fillToggled: fillToggled,
+            leaveFullscreen: leaveFullscreen
+        )
+    }
+}
+
+/// Contextual active-mode status strip above the progress bar.
+/// Renders nothing during normal default playback (zero chapters, no repeat, no sleep timer).
+private struct StatusPillStrip: View {
+    let session: Session
+    let onOpenChapters: () -> Void
+    let onActivity: () -> Void
+
+    private var currentChapterTitle: String? {
+        guard session.chapters.count >= 2 else { return nil }
+        if let id = session.currentChapterID,
+           let found = session.chapters.first(where: { $0.id == id }) {
+            return found.title
+        }
+        return session.chapters.first?.title
+    }
+
+    private var sleepLabel: String? {
+        switch session.sleepTimer {
+        case .off: return nil
+        case .endOfVideo: return String(localized: "播完当前")
+        default:
+            let minutes = session.sleepRemainingMinutes ?? session.sleepTimer.rawValue
+            return String(localized: "\(minutes) 分钟")
+        }
+    }
+
+    private var hasAnyPill: Bool {
+        currentChapterTitle != nil || session.isRepeatingCue || session.abLoop != .off || sleepLabel != nil
+    }
+
+    var body: some View {
+        if hasAnyPill {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    if let chapterTitle = currentChapterTitle {
+                        pillButton(
+                            systemImage: "list.bullet.indent",
+                            text: chapterTitle,
+                            accessibilityLabel: String(localized: "章节：\(chapterTitle)"),
+                            identifier: "statusChapterPill"
+                        ) {
+                            onOpenChapters()
+                        }
+                    }
+                    if session.isRepeatingCue {
+                        pillButton(
+                            systemImage: "repeat.1",
+                            text: String(localized: "单句循环"),
+                            accessibilityLabel: String(localized: "停止单句循环"),
+                            identifier: "statusCueRepeatPill"
+                        ) {
+                            session.toggleCueRepeat()
+                            onActivity()
+                        }
+                    }
+                    switch session.abLoop {
+                    case .off:
+                        EmptyView()
+                    case .pointA(let start):
+                        pillButton(
+                            systemImage: "a.circle",
+                            text: "A: \(playbackTime(start))",
+                            accessibilityLabel: String(localized: "清除 A 点"),
+                            identifier: "statusABLoopPill"
+                        ) {
+                            session.clearABLoop()
+                            onActivity()
+                        }
+                    case .active(let range):
+                        pillButton(
+                            systemImage: "repeat",
+                            text: "A–B \(playbackTime(range.lowerBound))–\(playbackTime(range.upperBound))",
+                            accessibilityLabel: String(localized: "停止 A–B 循环"),
+                            identifier: "statusABLoopPill"
+                        ) {
+                            session.clearABLoop()
+                            onActivity()
+                        }
+                    }
+                    if let sleep = sleepLabel {
+                        pillButton(
+                            systemImage: "moon.zzz",
+                            text: sleep,
+                            accessibilityLabel: String(localized: "关闭定时停止"),
+                            identifier: "statusSleepPill"
+                        ) {
+                            session.setSleepTimer(.off)
+                            onActivity()
+                        }
+                    }
+                }
+                .padding(.horizontal, 16)
+            }
+            .dynamicTypeSize(...DynamicTypeSize.xLarge)
+        }
+    }
+
+    private func pillButton(systemImage: String, text: String,
+                            accessibilityLabel: String, identifier: String,
+                            action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Image(systemName: systemImage)
+                    .font(.caption.weight(.semibold))
+                Text(text)
+                    .font(.caption.monospacedDigit().weight(.medium))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            .frame(maxWidth: 180)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(.ultraThinMaterial, in: Capsule())
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(accessibilityLabel)
+        .accessibilityIdentifier(identifier)
     }
 }
 
@@ -580,10 +834,14 @@ private struct TopBarHost<Content: View>: UIViewControllerRepresentable {
 private struct CompatibleProgress: View {
     let session: Session
     @Binding var dragging: Bool
+    @Binding var scrubTarget: Int?
+    @Binding var scrubStart: Int
     let immersive: Bool
     let onToggleFullscreen: () -> Void
     let activity: () -> Void
     @State private var scrub: Double?
+    @State private var lastChapterID: Int?
+    @State private var selectionFeedback: UISelectionFeedbackGenerator?
     @Environment(\.dynamicTypeSize) private var textSize
 
     private var progress: Double { scrub ?? Double(min(session.duration, session.displayPosition)) }
@@ -600,13 +858,38 @@ private struct CompatibleProgress: View {
         HStack(spacing: 10) {
             Text(playbackTime(Int(progress))).accessibilityHidden(true)
             Slider(value: Binding(get: { progress }, set: { value in
-                if dragging { scrub = value }
-                else { session.seek(Int(value)); activity() }
+                if dragging {
+                    scrub = value
+                    let target = Int(value)
+                    if scrubTarget == nil || (target / 1000) != ((scrubTarget ?? -1000) / 1000) {
+                        scrubTarget = target
+                    }
+                    if session.chapters.count >= 2 {
+                        let chapterID = session.chapter(at: target)?.id
+                        if chapterID != lastChapterID {
+                            lastChapterID = chapterID
+                            selectionFeedback?.selectionChanged()
+                        }
+                    }
+                } else {
+                    session.seek(Int(value))
+                    activity()
+                }
             }), in: 0...Double(max(1, session.duration)), onEditingChanged: { editing in
                 dragging = editing
-                if !editing {
+                if editing {
+                    let start = session.position
+                    scrubStart = start
+                    scrubTarget = start
+                    lastChapterID = session.chapter(at: start)?.id
+                    let generator = selectionFeedback ?? UISelectionFeedbackGenerator()
+                    selectionFeedback = generator
+                    generator.prepare()
+                } else {
                     if let scrub { session.seek(Int(scrub)) }
                     scrub = nil
+                    scrubTarget = nil
+                    lastChapterID = nil
                 }
                 activity()
             })
@@ -622,7 +905,7 @@ private struct CompatibleProgress: View {
                 } label: {
                     Text(trailingTime)
                         .foregroundStyle(.white.opacity(0.86))
-                        .frame(minHeight: 44)
+                        .frame(minWidth: 44, minHeight: 44)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -649,5 +932,11 @@ private struct CompatibleProgress: View {
         .background(LinearGradient(colors: [.clear, .black.opacity(0.74)],
                                    startPoint: .top, endPoint: .bottom)
                         .ignoresSafeArea(edges: [.bottom, .horizontal]))
+        .onDisappear {
+            if dragging { dragging = false }
+            scrub = nil
+            scrubTarget = nil
+            lastChapterID = nil
+        }
     }
 }

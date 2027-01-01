@@ -1,6 +1,112 @@
 import Foundation
 
 enum CaptionParser {
+    private static func compile(_ pattern: String) -> NSRegularExpression {
+        try! NSRegularExpression(pattern: pattern)
+    }
+
+    private static let limitedEffectsRegex = compile(#"(?i)\\(p[1-9]|k[fo]?\d|t\(|move\(|fad[e]?\(|i?clip\()"#)
+    private static let assDrawingRegex = compile(#"(?is)\{[^}]*\\p[1-9]\d*[^}]*\}.*?(?:\{[^}]*\\p0[^}]*\}|$)"#)
+    private static let assBracesRegex = compile(#"\{[^}]*\}"#)
+    private static let srtBracesRegex = compile(#"\{\s*\\[^}]*\}"#)
+    private static let scriptOrStyleRegex = compile(#"(?is)<(script|style)\b[^>]*>.*?</\1>"#)
+    private static let htmlBreakRegex = compile(#"(?i)<br\s*/?>"#)
+    private static let htmlTagRegex = compile(#"</?[a-zA-Z][^>\n]*>"#)
+    private static let vttTimestampRegex = compile(#"<\d{1,2}:\d{2}(?::\d{2})?(?:\.\d{1,3})?>"#)
+    private static let assNewlineRegex = compile(#"\\[nN]"#)
+    private static let htmlBoldRegex = compile(#"(?i)<b(?:\s[^>]*)?>"#)
+    private static let htmlItalicRegex = compile(#"(?i)<i(?:\s[^>]*)?>"#)
+    private static let htmlUnderlineRegex = compile(#"(?i)<u(?:\s[^>]*)?>"#)
+    private static let assBoldOnRegex = compile(#"(?i)\\b(1|[6-9]\d{2})(?![0-9])"#)
+    private static let assBoldOffRegex = compile(#"(?i)\\b0(?![0-9])"#)
+    private static let assItalicOnRegex = compile(#"(?i)\\i1(?![0-9])"#)
+    private static let assItalicOffRegex = compile(#"(?i)\\i0(?![0-9])"#)
+    private static let assUnderlineOnRegex = compile(#"(?i)\\u1(?![0-9])"#)
+    private static let assUnderlineOffRegex = compile(#"(?i)\\u0(?![0-9])"#)
+
+    private static func matches(_ regex: NSRegularExpression, in text: String) -> Bool {
+        regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
+    }
+
+    private static func replacing(_ regex: NSRegularExpression, in text: String, with template: String) -> String {
+        regex.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: template)
+    }
+
+    private static func decodeEntityToken(_ token: Substring) -> String? {
+        switch token {
+        case "quot": return "\""
+        case "apos": return "'"
+        case "lt": return "<"
+        case "gt": return ">"
+        case "nbsp": return " "
+        case "amp": return "&"
+        case "mdash": return "\u{2014}"
+        case "ndash": return "\u{2013}"
+        case "hellip": return "\u{2026}"
+        case "lsquo": return "\u{2018}"
+        case "rsquo": return "\u{2019}"
+        case "ldquo": return "\u{201C}"
+        case "rdquo": return "\u{201D}"
+        default: break
+        }
+        guard token.hasPrefix("#") else { return nil }
+        let body = token.dropFirst()
+        let code: UInt32
+        if body.hasPrefix("x") || body.hasPrefix("X") {
+            let hex = body.dropFirst()
+            guard (1...6).contains(hex.count),
+                  hex.allSatisfy({ $0.isASCII && $0.isHexDigit }),
+                  let parsed = UInt32(hex, radix: 16) else { return nil }
+            code = parsed
+        } else {
+            guard (1...7).contains(body.count),
+                  body.allSatisfy({ $0.isASCII && $0.isNumber }),
+                  let parsed = UInt32(body, radix: 10) else { return nil }
+            code = parsed
+        }
+        guard (code >= 0x20 && code != 0x7F && !(0x80...0x9F).contains(code)) || code == 0x09 || code == 0x0A,
+              let scalar = Unicode.Scalar(code) else { return nil }
+        return String(scalar)
+    }
+
+    private static func decodeEntities(_ text: String) -> String {
+        guard text.contains("&") else { return text }
+        var result = ""
+        result.reserveCapacity(text.count)
+        var index = text.startIndex
+        while index < text.endIndex {
+            if text[index] == "&" {
+                let afterAmp = text.index(after: index)
+                if let semi = text[afterAmp...].prefix(12).firstIndex(of: ";") {
+                    if let decoded = decodeEntityToken(text[afterAmp..<semi]) {
+                        result.append(decoded)
+                        index = text.index(after: semi)
+                        continue
+                    }
+                }
+            }
+            result.append(text[index])
+            index = text.index(after: index)
+        }
+        return result
+    }
+
+    private static func timingParts(_ line: String) -> (start: String, end: String, bothValid: Bool)? {
+        guard line.contains("-->") else { return nil }
+        let parts = line.components(separatedBy: "-->")
+        guard parts.count == 2 else { return nil }
+        let start = parts[0]
+        let end = String(parts[1].split(whereSeparator: \.isWhitespace).first ?? "")
+        let startValid = milliseconds(start) != nil
+        let endValid = milliseconds(end) != nil
+        guard startValid || endValid else { return nil }
+        return (start, end, startValid && endValid)
+    }
+
+    private static func isValidTimingLine(_ line: String) -> Bool {
+        timingParts(line)?.bothValid == true
+    }
+
     static func milliseconds(_ raw: String) -> Int? {
         let tokens = raw.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: ".")
             .components(separatedBy: ":")
@@ -48,40 +154,50 @@ enum CaptionParser {
                 return
             }
             var plain = body
-            if body.range(of: #"(?i)\\(p[1-9]|k[fo]?\d|t\(|move\(|fad[e]?\(|i?clip\()"#, options: .regularExpression) != nil {
+            let hasBackslash = body.contains("\\")
+            let hasAngle = body.contains("<")
+            if hasBackslash && matches(limitedEffectsRegex, in: body) {
                 limited = true
-                plain = plain.replacingOccurrences(of: #"(?is)\{[^}]*\\p[1-9]\d*[^}]*\}.*?(?:\{[^}]*\\p0[^}]*\}|$)"#, with: "", options: .regularExpression)
+                if plain.contains("{") {
+                    plain = replacing(assDrawingRegex, in: plain, with: "")
+                }
             }
-            plain = plain.replacingOccurrences(of: ass ? #"\{[^}]*\}"# : #"\{\s*\\[^}]*\}"#, with: "", options: .regularExpression)
-                .replacingOccurrences(of: #"(?is)<(script|style)\b[^>]*>.*?</\1>"#, with: "", options: .regularExpression)
-                .replacingOccurrences(of: #"(?i)<br\s*/?>"#, with: "\n", options: .regularExpression)
-                .replacingOccurrences(of: #"</?[a-zA-Z][^>\n]*>"#, with: "", options: .regularExpression)
-                .replacingOccurrences(of: #"<\d{1,2}:\d{2}(?::\d{2})?(?:\.\d{1,3})?>"#, with: "", options: .regularExpression)
-                .replacingOccurrences(of: #"\\[nN]"#, with: "\n", options: .regularExpression)
-                .replacingOccurrences(of: "\\h", with: " ")
-                .replacingOccurrences(of: "&quot;", with: "\"")
-                .replacingOccurrences(of: "&apos;", with: "'")
-                .replacingOccurrences(of: "&#39;", with: "'")
-                .replacingOccurrences(of: "&#x27;", with: "'")
-                .replacingOccurrences(of: "&#X27;", with: "'")
-                .replacingOccurrences(of: "&lt;", with: "<").replacingOccurrences(of: "&gt;", with: ">")
-                .replacingOccurrences(of: "&nbsp;", with: " ")
-                .replacingOccurrences(of: "&amp;", with: "&")
-                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if plain.contains("{") {
+                plain = replacing(ass ? assBracesRegex : srtBracesRegex, in: plain, with: "")
+            }
+            if plain.contains("<") {
+                plain = replacing(scriptOrStyleRegex, in: plain, with: "")
+                if plain.contains("<") {
+                    plain = replacing(htmlBreakRegex, in: plain, with: "\n")
+                    plain = replacing(htmlTagRegex, in: plain, with: "")
+                    plain = replacing(vttTimestampRegex, in: plain, with: "")
+                }
+            }
+            if plain.contains("\\") {
+                plain = replacing(assNewlineRegex, in: plain, with: "\n")
+                if plain.contains("\\h") {
+                    plain = plain.replacingOccurrences(of: "\\h", with: " ")
+                }
+            }
+            if plain.contains("&") {
+                plain = decodeEntities(plain)
+            }
+            plain = plain.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !plain.isEmpty else { skipped += 1; return }
-            func styled(_ tag: String, _ key: String, _ assOn: String, _ assOff: String) -> Bool {
-                if body.range(of: "(?i)<\(tag)(?:\\s[^>]*)?>", options: .regularExpression) != nil { return true }
-                if body.range(of: assOn, options: .regularExpression) != nil { return true }
-                if body.range(of: assOff, options: .regularExpression) != nil { return false }
+            func styled(_ htmlOn: NSRegularExpression, _ key: String,
+                        _ assOn: NSRegularExpression, _ assOff: NSRegularExpression) -> Bool {
+                if hasAngle && matches(htmlOn, in: body) { return true }
+                if hasBackslash && matches(assOn, in: body) { return true }
+                if hasBackslash && matches(assOff, in: body) { return false }
                 return flags.contains(key)
             }
             result.append(Cue(
                 start: start,
                 end: end,
                 text: plain,
-                bold: styled("b", "bold", #"(?i)\\b(1|[6-9]\d{2})(?![0-9])"#, #"(?i)\\b0(?![0-9])"#),
-                italic: styled("i", "italic", #"(?i)\\i1(?![0-9])"#, #"(?i)\\i0(?![0-9])"#),
-                underline: styled("u", "underline", #"(?i)\\u1(?![0-9])"#, #"(?i)\\u0(?![0-9])"#)
+                bold: styled(htmlBoldRegex, "bold", assBoldOnRegex, assBoldOffRegex),
+                italic: styled(htmlItalicRegex, "italic", assItalicOnRegex, assItalicOffRegex),
+                underline: styled(htmlUnderlineRegex, "underline", assUnderlineOnRegex, assUnderlineOffRegex)
             ))
         }
         while i < lines.count {
@@ -96,7 +212,11 @@ enum CaptionParser {
             } else if lower.hasPrefix("style:") {
                 let values = csv(row)
                 if let name = values.first {
-                    let styleFlags = Set(zip(styleFields, values).filter { ["1","-1"].contains($0.1) }.map(\.0))
+                    let styleFlags = Set(zip(styleFields, values).compactMap { key, value -> String? in
+                        if value == "1" || value == "-1" { return key }
+                        if key == "bold", let weight = Int(value), weight >= 600 { return key }
+                        return nil
+                    })
                     styles[normalizedStyleName(name)] = styleFlags
                 }
             } else if lower.hasPrefix("dialogue:") {
@@ -107,20 +227,19 @@ enum CaptionParser {
                 }
                 let styleKey = normalizedStyleName(field("style").lowercased())
                 append(field("start"), field("end"), field("text"), styles[styleKey] ?? [], ass: true)
-            } else if lower == "note" || lower.hasPrefix("note ") || lower.hasPrefix("note\t") || lower == "style" || lower == "region" {
+            } else if lower == "note" || lower.hasPrefix("note ") || lower.hasPrefix("note\t")
+                        || ((lower == "style" || lower == "region") && !(i < lines.count && timingParts(lines[i]) != nil)) {
                 while i < lines.count && !lines[i].trimmingCharacters(in: .whitespaces).isEmpty { i += 1 }
-            } else if row.contains("-->") {
-                let parts = row.components(separatedBy: "-->")
-                guard parts.count >= 2 else { skipped += 1; continue }
+            } else if let timing = timingParts(row) {
                 var body: [String] = []
                 while i < lines.count, !lines[i].trimmingCharacters(in: .whitespaces).isEmpty,
-                      !lines[i].contains("-->") {
-                    if i + 1 < lines.count, lines[i + 1].contains("-->"),
+                      !isValidTimingLine(lines[i]) {
+                    if i + 1 < lines.count, isValidTimingLine(lines[i + 1]),
                        Int(lines[i].trimmingCharacters(in: .whitespaces)) != nil { i += 1; break }
                     body.append(lines[i])
                     i += 1
                 }
-                append(parts[0], String(parts[1].split(whereSeparator: \.isWhitespace).first ?? ""), body.joined(separator: "\n"))
+                append(timing.start, timing.end, body.joined(separator: "\n"))
             }
         }
         guard !result.isEmpty else { throw limited ? SubtitleFailure.drawing : SubtitleFailure.noText }

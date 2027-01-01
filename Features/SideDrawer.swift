@@ -9,6 +9,8 @@ struct SideDrawer<Content: View>: View {
     var extendsToTopEdge = true
     let onDismiss: () -> Void
     @ViewBuilder let content: () -> Content
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var dragOffset: CGFloat = 0
 
     private var verticalEdges: Edge.Set {
         extendsToTopEdge ? [.top, .bottom] : [.bottom]
@@ -40,10 +42,27 @@ struct SideDrawer<Content: View>: View {
             .frame(maxHeight: .infinity)
             .background(Color(uiColor: .systemBackground), ignoresSafeAreaEdges: verticalEdges)
             .gesture(
-                DragGesture(minimumDistance: 24)
+                DragGesture(minimumDistance: 16)
+                    .onChanged { value in
+                        let dx = value.translation.width
+                        let dy = value.translation.height
+                        if dx > 0 && abs(dx) > abs(dy) * 0.7 {
+                            dragOffset = dx
+                        } else if dragOffset != 0 {
+                            dragOffset = 0
+                        }
+                    }
                     .onEnded { value in
-                        if value.translation.width > 44 && abs(value.translation.width) > abs(value.translation.height) {
+                        let dx = value.translation.width
+                        let dy = value.translation.height
+                        let predicted = value.predictedEndTranslation.width
+                        if (dx > 44 || predicted > 96) && abs(dx) > abs(dy) {
+                            dragOffset = 0
                             onDismiss()
+                        } else {
+                            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
+                                dragOffset = 0
+                            }
                         }
                     }
             )
@@ -55,6 +74,7 @@ struct SideDrawer<Content: View>: View {
         .frame(maxHeight: .infinity)
         .background(Color(uiColor: .systemBackground), ignoresSafeAreaEdges: backgroundEdges)
         .shadow(color: .black.opacity(0.45), radius: 14, x: -4, y: 0)
+        .offset(x: max(0, dragOffset))
         .environment(\.colorScheme, .dark)
         .accessibilityElement(children: .contain)
         .accessibilityAction(.escape) { onDismiss() }
