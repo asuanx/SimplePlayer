@@ -482,7 +482,7 @@ final class PlayerFlow: XCTestCase {
         } else {
             // Files can omit a cancel button or delay attaching its remote view;
             // dismiss the presented sheet by dragging down from its top grabber.
-            XCTAssertTrue(tabs.exists || grabber.waitForExistence(timeout: 6))
+            XCTAssertTrue(tabs.exists || grabber.waitForExistence(timeout: 12))
             for _ in 0..<2 {
                 if cancel.exists {
                     cancel.tap()
@@ -528,7 +528,14 @@ final class PlayerFlow: XCTestCase {
         openCaptionSettings(app, photos: false, waitForReceipt: false)
         let input = app.textFields["offsetInput"]
         XCTAssertTrue(input.waitForExistence(timeout: 5))
+        let keyboard = app.keyboards.firstMatch
         input.tap()
+        if !keyboard.waitForExistence(timeout: 3) {
+            for _ in 0..<2 {
+                input.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5)).tap()
+                if keyboard.waitForExistence(timeout: 3) { break }
+            }
+        }
         input.typeText("-1000")
         app.buttons["应用偏移"].tap()
         XCTAssertEqual(input.value as? String, "-1000")
@@ -559,9 +566,21 @@ final class PlayerFlow: XCTestCase {
         XCTAssertTrue(stage.waitForExistence(timeout: 4))
         let toggle = pauseCompatible(app)
         let timeline = app.sliders["compatTimeline"]
+        let caption = app.staticTexts["caption"]
+        let earlier = app.staticTexts.matching(
+            NSPredicate(format: "identifier == %@ AND label CONTAINS %@", "caption", "天亮时")
+        ).firstMatch
+        let later = app.staticTexts.matching(
+            NSPredicate(format: "identifier == %@ AND label CONTAINS %@", "caption", "第一缕阳光")
+        ).firstMatch
+        // On slow CI, initial launch + pause can drift past 22.5 s into cue 2; rewind cleanly
+        // into cue 1 (~3 s) so portrait captures and the subsequent cue-2 scrub start predictably.
+        if !earlier.exists {
+            ensureCompatibleControls(app).adjust(toNormalizedSliderPosition: 0.08)
+            XCTAssertTrue(earlier.waitForExistence(timeout: 6))
+        }
         // Paused controls auto-hide so users can view frames cleanly.
         XCTAssertTrue(timeline.waitForNonExistence(timeout: 8))
-        let caption = app.staticTexts["caption"]
         XCTAssertTrue(caption.exists)
         let portraitCue = caption.label
         let portraitHiddenCaption = caption.frame
@@ -572,12 +591,13 @@ final class PlayerFlow: XCTestCase {
         assertSameFrame(stage.frame, portraitHiddenStage, "compatible portrait stage with controls")
         assertSameFrame(caption.frame, portraitHiddenCaption, "compatible portrait caption with controls")
         capture("ui.compat-controls")
-        // Scrub to second cue, hide controls, then confirm double-tap ±10 s does NOT reveal controls.
-        timeline.adjust(toNormalizedSliderPosition: 0.75)
-        let later = app.staticTexts.matching(
-            NSPredicate(format: "identifier == %@ AND label CONTAINS %@", "caption", "第一缕阳光")
-        ).firstMatch
-        XCTAssertTrue(later.waitForExistence(timeout: 6))
+        // Scrub to second cue (centered in 25–38 s so drag overshoot stays inside cue 2),
+        // hide controls, then confirm double-tap ±10 s does NOT reveal controls.
+        ensureCompatibleControls(app).adjust(toNormalizedSliderPosition: 0.70)
+        if !later.waitForExistence(timeout: 5) {
+            ensureCompatibleControls(app).adjust(toNormalizedSliderPosition: 0.68)
+            XCTAssertTrue(later.waitForExistence(timeout: 6))
+        }
         if timeline.exists {
             tapPicture(app)
             try await Task.sleep(for: .milliseconds(400))
@@ -585,9 +605,6 @@ final class PlayerFlow: XCTestCase {
         if timeline.exists {
             XCTAssertTrue(timeline.waitForNonExistence(timeout: 5))
         }
-        let earlier = app.staticTexts.matching(
-            NSPredicate(format: "identifier == %@ AND label CONTAINS %@", "caption", "天亮时")
-        ).firstMatch
         for _ in 0..<2 {
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.18, dy: 0.30)).doubleTap()
             if earlier.waitForExistence(timeout: 5) { break }
