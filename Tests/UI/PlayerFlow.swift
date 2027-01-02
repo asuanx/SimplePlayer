@@ -68,7 +68,7 @@ final class PlayerFlow: XCTestCase {
         let blankWaitStart = Date()
         XCTAssertTrue(caption.waitForNonExistence(timeout: 28))
         if Date().timeIntervalSince(blankWaitStart) >= 1.5 {
-            Thread.sleep(forTimeInterval: 12.0)
+            Thread.sleep(forTimeInterval: 12.8)
         }
         XCTAssertTrue(later.waitForExistence(timeout: 36))
         capture(name + "-29")
@@ -644,11 +644,14 @@ final class PlayerFlow: XCTestCase {
         ensureCompatibleControls(app).adjust(toNormalizedSliderPosition: 0.05)
         XCTAssertTrue(earlier.waitForExistence(timeout: 6))
         tapControlButton(app, identifier: "compatFullscreen", fresh: true)
-        XCUIDevice.shared.orientation = .landscapeRight
         try await waitForOrientation(app, landscape: true)
+        if app.frame.width <= app.frame.height {
+            XCUIDevice.shared.orientation = .landscapeRight
+            try await waitForOrientation(app, landscape: true)
+        }
         XCTAssertGreaterThan(app.frame.width, app.frame.height)
         // Unified landscape fullscreen exposes top bar menus with controls and hides them together.
-        _ = ensureCompatibleControls(app)
+        _ = revealFreshCompatibleControls(app)
         XCTAssertTrue(app.buttons["captionsMenu"].waitForExistence(timeout: 4))
         XCTAssertTrue(app.buttons["compatBack"].exists)
         capture("ui.compat-fullscreen")
@@ -759,8 +762,11 @@ final class PlayerFlow: XCTestCase {
         XCTAssertTrue(app.buttons["captionsMenu"].waitForExistence(timeout: 5))
         // Re-enter landscape fullscreen, return directly to Home, and verify the app restores portrait on its own.
         tapControlButton(app, identifier: "compatFullscreen", fresh: true)
-        XCUIDevice.shared.orientation = .landscapeRight
         try await waitForOrientation(app, landscape: true)
+        if app.frame.width <= app.frame.height {
+            XCUIDevice.shared.orientation = .landscapeRight
+            try await waitForOrientation(app, landscape: true)
+        }
         XCTAssertGreaterThan(app.frame.width, app.frame.height)
         tapControlButton(app, identifier: "compatBack", fresh: true)
         XCTAssertTrue(app.navigationBars["播放器"].waitForExistence(timeout: 6))
